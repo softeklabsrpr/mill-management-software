@@ -1,3 +1,8 @@
+# Not active. To build and deploy with GitHub Actions instead of `npm run deploy`:
+#   1. give the pushing token the `workflow` scope (classic PAT: tick "workflow"),
+#   2. copy this file to .github/workflows/pages.yml and push it to main,
+#   3. in the repo Settings > Pages, set Source to "GitHub Actions".
+
 # Test, build and deploy the static site to GitHub Pages on every push to main.
 name: pages
 on:

@@ -197,12 +197,16 @@ npm test             # rules + CSV + store tests (node --test), then the screen 
 npm run build        # the static site into dist/ (with sw.js)
 npm run e2e          # build, then drive dist/ in headless Chromium (CHROME=/path/to/chrome)
 npm run samples      # regenerate samples/2026-11.csv
+npm run deploy       # build and publish to GitHub Pages (gh-pages branch)
 ```
 
-- GitHub Actions (`.github/workflows/pages.yml`) runs `npm test`, builds, and deploys `dist/` to
-  GitHub Pages on every push to `main`. Vite's `base` is `/mill-management-software/`.
+- GitHub Pages serves the `gh-pages` branch (root). `npm run deploy` builds `dist/` (Vite `base`
+  `/mill-management-software/`), adds `.nojekyll`, and pushes it as one new commit on `gh-pages`
+  (no force push; your working tree is not touched). A GitHub Actions version is kept in
+  `docs/ci/pages.yml.example` with how to turn it on.
 - To release: bump `version` in `package.json` (shown in the app and used for the service worker
-  cache), push to `main`. Open pages see **Update available**.
+  cache), run `npm test`, commit and push `main`, then `npm run deploy`. Open pages see
+  **Update available**.
 - No CDN, no web fonts, no remote content: everything is bundled. The Content Security Policy
   allows only the site's own files (inline styles are allowed: Mantine and AG Grid inject theme CSS).
 - Libraries (all MIT): React, Mantine, AG Grid Community, PapaParse, dayjs, Tabler icons.

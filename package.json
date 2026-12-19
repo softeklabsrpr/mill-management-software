@@ -10,7 +10,8 @@
     "build": "vite build --config vite.config.mjs",
     "test": "node --test test/*.test.js test/*.test.mjs && vitest run --config vite.config.mjs",
     "e2e": "npm run build && node --test --test-concurrency=1 test/e2e/*.e2e.mjs",
-    "samples": "node scripts/make-samples.js"
+    "samples": "node scripts/make-samples.js",
+    "deploy": "node scripts/deploy.js"
   },
   "dependencies": {
     "papaparse": "^5.7.1"
