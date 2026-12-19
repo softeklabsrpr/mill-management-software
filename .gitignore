@@ -1,0 +1,9 @@
+node_modules/
+dist/
+release/
+preview/
+out/
+# Real register data never goes in the repo; only made-up samples/.
+*.csv
+!samples/*.csv
+backups/

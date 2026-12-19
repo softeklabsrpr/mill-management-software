@@ -1,0 +1,109 @@
+// window.api for the browser: the folder you open once (File System Access API, Chrome/Edge on a
+// computer), remembered in IndexedDB so the next visit resumes with one click. The screens talk to
+// the disk only through window.api; the render tests install their own in-memory one.
+import { copyMonths, createStore } from './store.mjs';
+
+const DB = 'mill-management-software';
+const STORE = 'handles';
+
+function idb(mode, fn) {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(STORE);
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      const tx = db.transaction(STORE, mode);
+      const r = fn(tx.objectStore(STORE));
+      tx.oncomplete = () => { db.close(); resolve(r.result); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    };
+  });
+}
+const remember = (h) => idb('readwrite', (s) => s.put(h, 'folder')).catch(() => {});
+const recall = () => idb('readonly', (s) => s.get('folder')).catch(() => undefined);
+
+const RW = { mode: 'readwrite' };
+let store = null;
+
+// File errors get a plain message; rule errors (no DOMException name) pass through as they are.
+function friendly(err, keep = '') {
+  const n = err && err.name;
+  if (n === 'NoModificationAllowedError' || n === 'InvalidStateError') {
+    return 'Could not save: the CSV file is open in another program (for example Excel) or is read-only. Close it and try again.' + keep;
+  }
+  if (n === 'NotAllowedError' || n === 'SecurityError') return 'Could not save: this page no longer has permission to the folder. Reload the page and press Continue.' + keep;
+  if (n === 'NotFoundError') return 'Could not save: the folder is not there any more (a USB drive unplugged?). Plug it in, or open another folder in Settings.' + keep;
+  if (n === 'QuotaExceededError') return 'Could not save: the disk is full.' + keep;
+  if (n && n !== 'Error') return `Could not save (${n}): ${err.message}${keep}`;
+  return err && err.message ? err.message : String(err);
+}
+const wrap = (fn, keep) => async (...a) => {
+  if (!store) return { ok: false, error: 'No folder is open.' };
+  try { const res = await fn(...a); return { ok: true, ...res, warning: store.warning }; } catch (err) { console.warn(err); return { ok: false, error: friendly(err, keep) }; }
+};
+
+window.api = {
+  // 'unsupported' | 'none' (never opened a folder) | 'prompt' (one click to continue) | 'ready'
+  async status() {
+    if (!('showDirectoryPicker' in window)) return { state: 'unsupported' };
+    if (store) return { state: 'ready', name: store.dir.name };
+    const h = await recall();
+    if (!h) return { state: 'none' };
+    if ((await h.queryPermission(RW)) === 'granted') { store = createStore(h); return { state: 'ready', name: h.name }; }
+    return { state: 'prompt', name: h.name };
+  },
+  // Needs a click (the browser asks "Let this site edit files?").
+  async resume() {
+    const h = await recall();
+    if (!h) return { ok: false, error: 'No folder remembered. Open one.' };
+    if ((await h.requestPermission(RW)) !== 'granted') return { ok: false, error: 'Permission was not given. Press Continue again and choose "Allow".' };
+    store = createStore(h);
+    return { ok: true, name: h.name };
+  },
+  // First visit, or Settings > Change folder. Month files already open are copied into the new
+  // folder, never overwriting what is there.
+  async openFolder() {
+    let h;
+    try {
+      h = await window.showDirectoryPicker({ id: 'mill-data', mode: 'readwrite', startIn: 'documents' });
+    } catch (err) {
+      if (err && err.name === 'AbortError') return { ok: false, canceled: true };
+      return { ok: false, error: 'Could not open that folder: ' + err.message };
+    }
+    if ((await h.queryPermission(RW)) !== 'granted' && (await h.requestPermission(RW)) !== 'granted') {
+      return { ok: false, error: 'Permission was not given to edit files in that folder.' };
+    }
+    try {
+      const old = store && store.dir;
+      const copied = old && !(await old.isSameEntry(h)) ? await copyMonths(old, h) : 0;
+      store = createStore(h);
+      await remember(h);
+      return { ok: true, dataDir: h.name, copied };
+    } catch (err) {
+      return { ok: false, error: 'Could not use that folder: ' + friendly(err) };
+    }
+  },
+  async load() {
+    if (!store) return { dataDir: '', months: [], rows: [] };
+    try {
+      return { dataDir: store.dir.name, ...(await store.load()) };
+    } catch (err) {
+      return { dataDir: store.dir.name, months: [], rows: [], error: 'Could not read the data files: ' + friendly(err) };
+    }
+  },
+  addEntry: wrap(async (input) => ({ row: await store.add(input) }), ' Your entry is still in the form.'),
+  updateEntry: wrap(async (date, id, input) => {
+    const row = await store.update(date, id, input);
+    if (!row) throw new Error('Entry not found. It may have been deleted.');
+    return { row };
+  }, ' Your changes are still in the form.'),
+  deleteEntry: wrap(async (date, id) => {
+    if (!(await store.remove(date, id))) throw new Error('Entry not found. It may already be deleted.');
+    return {};
+  }),
+  undo: wrap(async () => ({ label: await store.undo() })),
+  listBackups: wrap(async () => ({ backups: await store.listBackups() })),
+  readLog: wrap(async () => ({ log: await store.readLog() })),
+  restoreBackup: wrap(async (name) => ({ backup: await store.restore(name) })),
+};

@@ -1,0 +1,42 @@
+{
+  "name": "mill-management-software",
+  "productName": "Mill Management Software",
+  "version": "1.0.0",
+  "description": "Simple daily register for a flour mill in the browser: wheat bought, production, empty bags. Data stays as CSV files in a folder on your computer.",
+  "private": true,
+  "license": "UNLICENSED",
+  "scripts": {
+    "dev": "vite --config vite.config.mjs",
+    "build": "vite build --config vite.config.mjs",
+    "test": "node --test test/*.test.js test/*.test.mjs && vitest run --config vite.config.mjs",
+    "e2e": "npm run build && node --test --test-concurrency=1 test/e2e/*.e2e.mjs",
+    "samples": "node scripts/make-samples.js"
+  },
+  "dependencies": {
+    "papaparse": "^5.7.1"
+  },
+  "devDependencies": {
+    "@mantine/core": "^9.9.0",
+    "@mantine/dates": "^9.9.0",
+    "@mantine/hooks": "^9.9.0",
+    "@mantine/modals": "^9.9.0",
+    "@mantine/notifications": "^9.9.0",
+    "@tabler/icons-react": "^3.55.0",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
+    "@vitejs/plugin-react": "^6.3.1",
+    "ag-grid-community": "^36.3.0",
+    "ag-grid-react": "^36.3.0",
+    "dayjs": "^1.11.23",
+    "jsdom": "^31.0.1",
+    "playwright-core": "^1.66.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
