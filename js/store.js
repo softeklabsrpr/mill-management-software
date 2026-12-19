@@ -224,6 +224,43 @@ export function createStore(dir, { now = () => new Date() } = {}) {
       return true;
     }),
 
+    // Save a gate pass (D-051): its item lines are rows of its month file, written in one change (one
+    // backup, one Undo step, one log line per line). edit: { date, pass_no } of the saved pass it replaces;
+    // its lines are rewritten in place, keeping their ids and created_at where a line is still there.
+    // Returns the saved rows.
+    saveGatePass: (input, edit) => serial(async () => {
+      if (edit && (!input || input.date !== edit.date)) throw new Error('The date of a saved gate pass cannot be changed. Delete it and enter it again.');
+      const { rows: lines, error } = Calc.buildGatePass(input, await readAll(dir), edit && edit.pass_no);
+      if (error) throw new Error(error);
+      const ym = Calc.monthOf(input.date);
+      const rows = await readMonth(dir, ym);
+      const t = now().toISOString();
+      const mine = (r) => edit && r.type === 'GATE_PASS' && r.date === edit.date && r.pass_no === String(edit.pass_no);
+      const old = rows.filter(mine);
+      if (edit && !old.length) return null;
+      lines.forEach((r, i) => {
+        const o = old[i];
+        Object.assign(r, o ? { id: o.id, created_at: o.created_at, updated_at: t } : { id: crypto.randomUUID(), created_at: edit ? old[0].created_at : t, updated_at: edit ? t : '' });
+      });
+      const at = edit ? rows.findIndex(mine) : rows.length;
+      const next = rows.filter((r) => !mine(r));
+      next.splice(edit ? at : next.length, 0, ...lines);
+      const what = `${edit ? 'edit' : 'add'} Gate pass ${lines[0].pass_no} ${input.date}`;
+      remember(await change(ym, Csv.toCsv(next), edit ? 'edit' : 'add', what));
+      return lines;
+    }),
+
+    // Remove every line of one gate pass. Returns true if it was found.
+    removeGatePass: (date, passNo) => serial(async () => {
+      if (!Calc.isValidDate(date)) throw new Error('Bad date: ' + date);
+      const ym = Calc.monthOf(date);
+      const rows = await readMonth(dir, ym);
+      const mine = (r) => r.type === 'GATE_PASS' && r.date === date && r.pass_no === String(passNo);
+      if (!rows.some(mine)) return false;
+      remember(await change(ym, Csv.toCsv(rows.filter((r) => !mine(r))), 'delete', `delete Gate pass ${passNo} ${date}`));
+      return true;
+    }),
+
     // Put the month file back as it was before the last change. Returns what was undone, or null.
     undo: () => serial(async () => {
       const step = undo[undo.length - 1];

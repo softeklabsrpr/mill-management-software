@@ -102,6 +102,15 @@ export const api = {
     if (!(await store.remove(date, id))) throw new Error('Entry not found. It may already be deleted.');
     return {};
   }),
+  saveGatePass: wrap(async (input, edit) => {
+    const rows = await store.saveGatePass(input, edit);
+    if (!rows) throw new Error('Gate pass not found. It may have been deleted.');
+    return { rows };
+  }, ' The gate pass is still in the form.'),
+  deleteGatePass: wrap(async (date, passNo) => {
+    if (!(await store.removeGatePass(date, passNo))) throw new Error('Gate pass not found. It may already be deleted.');
+    return {};
+  }),
   undo: wrap(async () => ({ label: await store.undo() })),
   listBackups: wrap(async () => ({ backups: await store.listBackups() })),
   readLog: wrap(async () => ({ log: await store.readLog() })),

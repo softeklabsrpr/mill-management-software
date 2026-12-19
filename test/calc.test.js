@@ -146,7 +146,7 @@ test('summary numbers for a day', () => {
   const s = Calc.summarize(rows);
   assert.deepEqual(s.wheatIn, { bags: 14, kg: 700.5, amount: 17713 });
   assert.deepEqual(s.processed, { bags: 8, kg: 400 });
-  assert.deepEqual(s.produced, { byProduct: { Atta: 300, Maida: 20, Suji: 0, Dalia: 0, Chokar: 60 }, totalKg: 380 });
+  assert.deepEqual(s.produced, { byProduct: { Atta: 300, Maida: 20, 'Maida 2nd': 0, Suji: 0, Dalia: 0, Chokar: 60, 'Chokar fine': 0 }, totalKg: 380 });
   assert.equal(s.wastageKg, 20);
   assert.equal(s.yieldPct, 95);
   assert.deepEqual(s.emptyBagsSold, { bags: 5, amount: 37.5 });
@@ -224,9 +224,10 @@ test('newest first sorting and month helpers', () => {
   assert.equal(Calc.lastDayOfMonth('2028-02'), '2028-02-29');
   assert.equal(Calc.prevMonth('2026-01'), '2025-12');
   assert.equal(Calc.localDate(new Date(2026, 0, 9)), '2026-01-09');
-  // New columns only ever go at the end (D-036): v0.2.0 positions stay, updated_at (D-038) is last.
+  // New columns only ever go at the end (D-036): v0.2.0 positions stay, then updated_at (D-038), then v2.1.0's (D-050, D-051).
   assert.equal(Calc.COLUMNS.slice(0, 16).join(','), 'id,date,type,product,bags,weight_kg,rate_per_kg,amount,party,note,created_at,atta_kg,maida_kg,suji_kg,dalia_kg,chokar_kg');
-  assert.equal(Calc.COLUMNS[Calc.COLUMNS.length - 1], 'updated_at');
+  assert.equal(Calc.COLUMNS[16], 'updated_at');
+  assert.equal(Calc.COLUMNS.slice(17).join(','), 'maida2_kg,chokar_fine_kg,pass_no,vehicle,driver,order_no,invoice_no,broker,filling_kg,rate_per_bag,kanta_kg');
 });
 
 test('editing: the edited row is left out of the bags-in-hand and stock checks', () => {
@@ -283,9 +284,10 @@ test('dailySummary: one line per date, newest first, all three types on one day'
   assert.deepEqual(days[0], {
     date: '2026-12-02', entries: 5,
     wheat_bags: 2, wheat_kg: 100, wheat_amount: 2600,
-    prod_bags: 5, prod_kg: 250, atta_kg: 150, maida_kg: 0, suji_kg: 40, dalia_kg: 0, chokar_kg: 30.5,
+    prod_bags: 5, prod_kg: 250, atta_kg: 150, maida_kg: 0, maida2_kg: 0, suji_kg: 40, dalia_kg: 0, chokar_kg: 30.5, chokar_fine_kg: 0,
     products_kg: 220.5, wastage_kg: 29.5, yield_pct: 88.2,
     bags_sold: 3, bags_sold_amount: 18, bags_discarded: 1,
+    gp_passes: 0, gp_bags: 0, gp_kg: 0, gp_amount: 0,
   });
   // A day with only wheat bought: every other number is 0 (shown the same way in every group).
   assert.equal(days[1].wheat_amount, 12500);

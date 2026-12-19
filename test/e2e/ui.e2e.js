@@ -49,10 +49,11 @@ test('Today cards, horizontal entry tabs, By day groups today, old SOLD rows hid
   assert.match(await text(page, 'card-bags'), /^Empty bags in hand4/);
   assert.match(await text(page, 'card-stock'), /6 bags.*300 kg/);
   // Horizontal tabs: the pages in the top bar, the entry types across the top of the entry card.
-  assert.equal(await page.locator('.nav-tabs.card-header-tabs[aria-label="New entry"] .nav-link').count(), 3);
+  // v2.1.0: 4 entry tabs (Product stock added) and 4 pages (Gate pass added).
+  assert.equal(await page.locator('.nav-tabs.card-header-tabs[aria-label="New entry"] .nav-link').count(), 4);
   const [a, b] = await page.locator('[aria-label="New entry"] .nav-link').evaluateAll((els) => els.slice(0, 2).map((e) => e.getBoundingClientRect()));
   assert.ok(b.left > a.right - 1 && Math.abs(a.top - b.top) < 2, 'entry tabs side by side');
-  assert.equal(await page.locator('#pageTabs [role="tab"]').count(), 3);
+  assert.equal(await page.locator('#pageTabs [role="tab"]').count(), 4);
 
   const grid = page.getByTestId('entries-grid');
   assert.equal(await grid.getAttribute('data-view'), 'day');
@@ -131,7 +132,7 @@ test('production: live totals, products over processed blocks, the stock warning
   await f.getByLabel(/^Wheat processed \(bags\)/).fill('8');
   await f.getByLabel(/^Wheat processed \(kg\)/).fill('400');
   await f.getByLabel(/^Atta/).fill('350');
-  await f.getByLabel(/^Chokar/).fill('60');
+  await f.getByLabel(/^Chokar$/).fill('60');
   assert.match(await f.getByTestId('live-products').textContent(), /410 kg/);
   assert.match(await f.getByTestId('live-wastage').textContent(), /-10 kg/);
   await f.getByText(/Only 6 bags of wheat in stock/).waitFor();

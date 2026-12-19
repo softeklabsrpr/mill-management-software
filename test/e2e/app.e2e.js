@@ -206,10 +206,12 @@ test('a page on v1.0.0 is offered v2 and moves to it; the remembered folder stil
   v1.use(v2); // v2 is deployed at the same address
   await page.reload();
   await page.getByText('Update available').waitFor({ timeout: 15000 });
-  assert.match(await page.locator('body').textContent(), /v1\.0\.0 → v2\.0\.1/);
+  // The version being released (package.json), not a fixed one.
+  const V = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version;
+  assert.ok((await page.locator('body').textContent()).includes(`v1.0.0 → v${V}`));
   await page.getByTestId('update-reload').click();
-  await page.locator('#appVersion', { hasText: 'v2.0.1' }).waitFor({ timeout: 15000 });
-  assert.deepEqual(await page.evaluate(() => caches.keys()), ['mill-v2.0.1']);
+  await page.locator('#appVersion', { hasText: 'v' + V }).waitFor({ timeout: 15000 });
+  assert.deepEqual(await page.evaluate(() => caches.keys()), ['mill-v' + V]);
   await page.getByRole('button', { name: 'Continue with Mill data' }).click();
   await page.getByRole('form', { name: 'Wheat bought' }).waitFor();
   await shot(page, 'after-update.png');

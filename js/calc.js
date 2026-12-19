@@ -1,12 +1,17 @@
 // All the sums and entry rules for Mill Management Software, in one pure module.
 // No DOM, no file access. A plain ES module: the page, the tests and the scripts all import it.
 
-const PRODUCTS = ['Atta', 'Maida', 'Suji', 'Dalia', 'Chokar'];
-const PRODUCT_COLS = PRODUCTS.map((p) => p.toLowerCase() + '_kg'); // atta_kg, maida_kg, ...
+// v2.1.0 (D-050) adds Maida 2nd and Chokar fine, as on the mill's production sheet.
+const PRODUCTS = ['Atta', 'Maida', 'Maida 2nd', 'Suji', 'Dalia', 'Chokar', 'Chokar fine'];
+const PRODUCT_COLS = ['atta_kg', 'maida_kg', 'maida2_kg', 'suji_kg', 'dalia_kg', 'chokar_kg', 'chokar_fine_kg'];
+
+// Gate pass columns (D-051): one CSV row per item line; the pass's own fields repeat on each line.
+const PASS_COLS = ['pass_no', 'vehicle', 'driver', 'order_no', 'invoice_no', 'broker', 'filling_kg', 'rate_per_bag', 'kanta_kg'];
 
 // CSV columns, in file order. New columns go at the end so existing positions never move.
-// updated_at (D-038) is set when an entry is edited, blank otherwise.
-const COLUMNS = ['id', 'date', 'type', 'product', 'bags', 'weight_kg', 'rate_per_kg', 'amount', 'party', 'note', 'created_at', ...PRODUCT_COLS, 'updated_at'];
+// updated_at (D-038) is set when an entry is edited, blank otherwise. v2.1.0 columns come after it.
+const COLUMNS = ['id', 'date', 'type', 'product', 'bags', 'weight_kg', 'rate_per_kg', 'amount', 'party', 'note', 'created_at',
+  'atta_kg', 'maida_kg', 'suji_kg', 'dalia_kg', 'chokar_kg', 'updated_at', 'maida2_kg', 'chokar_fine_kg', ...PASS_COLS];
 
 // Entry types the app can save (D-031, D-033, D-035).
 const TYPES = {
@@ -14,6 +19,8 @@ const TYPES = {
   PRODUCTION: { label: 'Production' },
   EMPTY_BAGS_SOLD: { label: 'Empty bags sold' },
   EMPTY_BAGS_DISCARDED: { label: 'Empty bags discarded' },
+  STOCK_ADJUST: { label: 'Product stock correction' },
+  GATE_PASS: { label: 'Gate pass' },
 };
 
 // Types that may still be in a CSV but are no longer entered: shown in the grid, left out of
@@ -111,6 +118,14 @@ function bagsInHand(allRows, uptoDate) {
   return n;
 }
 
+// Each product's share of the products total, in % (as the production sheet's PERCENTAGE block).
+// byCol: a row or form input with atta_kg ... chokar_fine_kg. Returns { Atta: %, ... }.
+function productShares(byCol) {
+  byCol = byCol || {};
+  const total = PRODUCT_COLS.reduce((t, c) => t + num(byCol[c]), 0);
+  return Object.fromEntries(PRODUCTS.map((p, i) => [p, total > 0 ? round2((num(byCol[PRODUCT_COLS[i]]) / total) * 100) : 0]));
+}
+
 // Live numbers for the production form (and the grid): products total, wastage, yield %.
 function productionTotals(input) {
   const processedKg = num(input && input.weight_kg);
@@ -119,6 +134,112 @@ function productionTotals(input) {
     productsKg,
     wastageKg: round2(processedKg - productsKg),
     yieldPct: processedKg > 0 ? round2((productsKg / processedKg) * 100) : 0,
+  };
+}
+
+// The product a gate pass item is, by name (any case, extra spaces ignored), or null for other goods.
+const productOf = (name) => PRODUCTS.find((p) => p.toLowerCase() === String(name || '').trim().replace(/\s+/g, ' ').toLowerCase()) || null;
+
+// Product stock in kg (D-052): made (Production) + corrections (opening stock, counts) − sent out on gate passes.
+// Counts rows dated on or before uptoDate; all rows if omitted. Returns { Atta: kg, ... }.
+function productStock(allRows, uptoDate) {
+  const out = Object.fromEntries(PRODUCTS.map((p) => [p, 0]));
+  for (const r of allRows || []) {
+    if (uptoDate && r.date > uptoDate) continue;
+    if (r.type === 'PRODUCTION' || r.type === 'STOCK_ADJUST') PRODUCTS.forEach((p, i) => { out[p] += num(r[PRODUCT_COLS[i]]); });
+    else if (r.type === 'GATE_PASS') { const p = productOf(r.product); if (p) out[p] -= num(r.weight_kg); }
+  }
+  for (const p of PRODUCTS) out[p] = round2(out[p]);
+  return out;
+}
+
+// ---------- gate passes (D-051) ----------
+// Saved gate passes from rows: one per pass number, its item lines in file order, newest first.
+function gatePasses(rows) {
+  const by = new Map();
+  for (const r of rows || []) {
+    if (r.type !== 'GATE_PASS') continue;
+    const key = r.date + '#' + r.pass_no;
+    if (!by.has(key)) by.set(key, []);
+    by.get(key).push(r);
+  }
+  return [...by.values()].map((items) => {
+    const f = items[0];
+    return {
+      pass_no: f.pass_no, date: f.date, party: f.party, vehicle: f.vehicle, driver: f.driver, order_no: f.order_no,
+      invoice_no: f.invoice_no, broker: f.broker, kanta_kg: f.kanta_kg, note: f.note, created_at: f.created_at, items,
+      bags: items.reduce((t, r) => t + num(r.bags), 0),
+      kg: round2(items.reduce((t, r) => t + num(r.weight_kg), 0)),
+      amount: round2(items.reduce((t, r) => t + num(r.amount), 0)),
+    };
+  }).sort((a, b) => (b.date + b.created_at).localeCompare(a.date + a.created_at) || num(b.pass_no) - num(a.pass_no));
+}
+
+// The next gate pass number: one more than the highest saved, or 1.
+const nextPassNo = (allRows) => (allRows || []).reduce((m, r) => (r.type === 'GATE_PASS' ? Math.max(m, num(r.pass_no)) : m), 0) + 1;
+
+// A line counts as left blank when it has no item, bags or rate (the filling is filled in by default).
+const itemBlank = (it) => ['product', 'bags', 'rate_per_bag'].every((k) => blank(it && it[k]));
+const text = (v) => (blank(v) ? '' : String(v).trim());
+
+// Check a gate pass from the form and turn it into rows, one per item line.
+// input: { date, pass_no, party, vehicle, driver, order_no, invoice_no, broker, kanta_kg, note, items: [{ product, bags, filling_kg, rate_per_bag }] }.
+// Item lines left fully blank are skipped. editPassNo: the number of the pass being edited (it may keep its number).
+// Returns { rows, errors, error, warnings, totals } like buildEntry; item errors are keyed "items.<i>.<field>".
+function buildGatePass(input, allRows, editPassNo) {
+  const others = (allRows || []).filter((r) => !(editPassNo != null && r.type === 'GATE_PASS' && r.pass_no === String(editPassNo) && r.date === input.date));
+  const errors = {};
+  const warnings = [];
+  const set = (field, msg) => { if (msg && !errors[field]) errors[field] = msg; };
+  if (!isValidDate(input.date)) set('date', 'Enter a valid date.');
+  set('pass_no', wholeAboveZero(input.pass_no, 'Gate pass number'));
+  if (!errors.pass_no && others.some((r) => r.type === 'GATE_PASS' && num(r.pass_no) === num(input.pass_no))) set('pass_no', `Gate pass ${num(input.pass_no)} is already saved. Use another number.`);
+  if (blank(input.party)) set('party', 'Party name is required.');
+  set('kanta_kg', zeroOrMore(input.kanta_kg, 'Kanta weight (kg)'));
+  const lines = (input.items || []).map((it, i) => ({ it, i })).filter((x) => !itemBlank(x.it));
+  if (!lines.length) set('items', 'Enter at least one item.');
+  const rows = [];
+  const totals = { bags: 0, kg: 0, amount: 0 };
+  for (const { it, i } of lines) {
+    const k = (f) => `items.${i}.${f}`;
+    if (blank(it.product)) set(k('product'), 'Item is required.');
+    set(k('bags'), wholeAboveZero(it.bags, 'Bags'));
+    set(k('filling_kg'), aboveZero(it.filling_kg, 'Filling (kg per bag)'));
+    set(k('rate_per_bag'), zeroOrMore(it.rate_per_bag, 'Rate (₹ per bag)'));
+    const bags = num(it.bags), filling = num(it.filling_kg), rate = num(it.rate_per_bag);
+    const row = emptyRow({ date: input.date, type: 'GATE_PASS', note: input.note });
+    Object.assign(row, {
+      pass_no: String(num(input.pass_no)), party: text(input.party), vehicle: text(input.vehicle), driver: text(input.driver),
+      order_no: text(input.order_no), invoice_no: text(input.invoice_no), broker: text(input.broker),
+      kanta_kg: blank(input.kanta_kg) ? '' : String(num(input.kanta_kg)),
+      product: text(it.product).replace(/\s+/g, ' '), bags: String(bags), filling_kg: String(filling),
+      weight_kg: String(round2(bags * filling)),
+      rate_per_bag: blank(it.rate_per_bag) ? '' : String(rate),
+      rate_per_kg: blank(it.rate_per_bag) || !filling ? '' : String(round2(rate / filling)),
+      amount: blank(it.rate_per_bag) ? '' : String(round2(bags * rate)),
+    });
+    const p = productOf(row.product);
+    if (p) row.product = p;
+    totals.bags += bags; totals.kg += bags * filling; totals.amount += blank(it.rate_per_bag) ? 0 : bags * rate;
+    rows.push(row);
+  }
+  totals.kg = round2(totals.kg); totals.amount = round2(totals.amount);
+  // Stock warnings (do not block: the mill may have stock from before it used the app).
+  const stock = productStock(others);
+  const out = {};
+  for (const r of rows) { const p = productOf(r.product); if (p) out[p] = (out[p] || 0) + num(r.weight_kg); }
+  for (const [p, kgOut] of Object.entries(out)) if (round2(kgOut) > stock[p]) warnings.push(`Only ${stock[p]} kg of ${p} in stock; this pass sends ${round2(kgOut)} kg.`);
+  const msgs = Object.values(errors);
+  return msgs.length ? { errors, error: msgs[0], warnings, totals } : { rows, errors, error: null, warnings, totals };
+}
+
+// Form input for a saved gate pass (its rows), for Edit.
+function passInput(pass) {
+  const pick = (k) => pass[k] ?? '';
+  return {
+    date: pass.date, pass_no: pick('pass_no'), party: pick('party'), vehicle: pick('vehicle'), driver: pick('driver'), order_no: pick('order_no'),
+    invoice_no: pick('invoice_no'), broker: pick('broker'), kanta_kg: pick('kanta_kg'), note: pick('note'),
+    items: pass.items.map((r) => ({ product: r.product, bags: r.bags, filling_kg: r.filling_kg, rate_per_bag: r.rate_per_bag })),
   };
 }
 
@@ -150,8 +271,8 @@ function buildEntry(input, allRows, editId) {
   };
   const set = (field, msg) => { if (msg && !errors[field]) errors[field] = msg; };
 
-  if (!input || !TYPES[input.type]) {
-    set('type', input && input.type === 'SOLD' ? 'Product sales are turned off for now.' : 'Pick an entry type.');
+  if (!input || !TYPES[input.type] || input.type === 'GATE_PASS') {
+    set('type', input && input.type === 'SOLD' ? 'Product sales are turned off for now.' : input && input.type === 'GATE_PASS' ? 'Gate passes are saved from the Gate pass page.' : 'Pick an entry type.');
     return done();
   }
   if (!isValidDate(input.date)) set('date', 'Enter a valid date.');
@@ -207,6 +328,16 @@ function buildEntry(input, allRows, editId) {
       }
       break;
     }
+    case 'STOCK_ADJUST': {
+      // Opening stock or a stock count (D-052): kg to add (or, with a minus, take off) per product.
+      PRODUCTS.forEach((p, i) => {
+        const v = input[PRODUCT_COLS[i]];
+        if (!blank(v) && !Number.isFinite(Number(v))) set(PRODUCT_COLS[i], p + ' (kg) must be a number.');
+      });
+      if (!PRODUCT_COLS.some((c) => errors[c]) && PRODUCT_COLS.every((c) => num(input[c]) === 0)) set('products', 'Enter the kg of at least one product.');
+      PRODUCT_COLS.forEach((c) => { row[c] = String(num(input[c])); });
+      break;
+    }
   }
   return done(row);
 }
@@ -215,12 +346,14 @@ function buildEntry(input, allRows, editId) {
 const FIELD_LABELS = {
   type: 'Type', product: 'Product', bags: 'Bags', weight_kg: 'Kg', rate_per_kg: 'Rate ₹/kg', amount: 'Amount ₹', party: 'Supplier / buyer', note: 'Note',
   ...Object.fromEntries(PRODUCTS.map((p, i) => [PRODUCT_COLS[i], p + ' kg'])),
+  pass_no: 'Gate pass no.', vehicle: 'Vehicle', driver: 'Driver', order_no: 'Order no.', invoice_no: 'Invoice no.', broker: 'Broker',
+  filling_kg: 'Filling kg/bag', rate_per_bag: 'Rate ₹/bag', kanta_kg: 'Kanta kg',
 };
 const DATA_COLS = Object.keys(FIELD_LABELS);
 
 // The saved fields that differ between two versions of a row: [{ col, label, before, after }].
 // In number columns 0 and blank (and 25 and 25.0) count as the same: a blank product kg is saved as 0.
-const NUM_COLS = new Set(['bags', 'weight_kg', 'rate_per_kg', 'amount', ...PRODUCT_COLS]);
+const NUM_COLS = new Set(['bags', 'weight_kg', 'rate_per_kg', 'amount', ...PRODUCT_COLS, 'filling_kg', 'rate_per_bag', 'kanta_kg']);
 function changedFields(a = {}, b = {}) {
   const same = (c, x, y) => String(x ?? '') === String(y ?? '') || (NUM_COLS.has(c) && num(x) === num(y));
   return DATA_COLS.filter((c) => !same(c, a[c], b[c])).map((c) => ({ col: c, label: FIELD_LABELS[c], before: a[c] ?? '', after: b[c] ?? '' }));
@@ -250,6 +383,11 @@ function inputFromRow(row) {
       PRODUCT_COLS.forEach((c) => { out[c] = num(row[c]) ? row[c] : ''; }); // 0 shows as blank (= 0)
       return out;
     }
+    case 'STOCK_ADJUST': {
+      const out = { type: row.type, date: row.date, note: row.note };
+      PRODUCT_COLS.forEach((c) => { out[c] = num(row[c]) ? row[c] : ''; });
+      return out;
+    }
     case 'EMPTY_BAGS_SOLD': {
       const rate = num(row.bags) ? round2(num(row.amount) / num(row.bags)) : 0;
       const price_by = byRate(num(row.bags), rate);
@@ -270,7 +408,9 @@ function summarize(rows) {
     yieldPct: 0,
     emptyBagsSold: { bags: 0, amount: 0 },
     emptyBagsDiscarded: { bags: 0 },
+    gatePasses: { passes: 0, bags: 0, kg: 0, amount: 0 },
   };
+  const passKeys = new Set();
   for (const r of rows) {
     const bags = num(r.bags), kg = num(r.weight_kg), amount = num(r.amount);
     switch (r.type) {
@@ -284,8 +424,13 @@ function summarize(rows) {
         s.emptyBagsSold.bags += bags; s.emptyBagsSold.amount += amount; break;
       case 'EMPTY_BAGS_DISCARDED':
         s.emptyBagsDiscarded.bags += bags; break;
+      case 'GATE_PASS':
+        passKeys.add(r.date + '#' + r.pass_no);
+        s.gatePasses.bags += bags; s.gatePasses.kg += kg; s.gatePasses.amount += amount; break;
     }
   }
+  s.gatePasses.passes = passKeys.size;
+  s.gatePasses.kg = round2(s.gatePasses.kg); s.gatePasses.amount = round2(s.gatePasses.amount);
   // Round once at the end so float noise does not show (0.1 + 0.2 etc).
   s.wheatIn.kg = round2(s.wheatIn.kg); s.wheatIn.amount = round2(s.wheatIn.amount);
   s.processed.kg = round2(s.processed.kg);
@@ -304,6 +449,7 @@ function flatSummary(s) {
     prod_bags: s.processed.bags, prod_kg: s.processed.kg,
     products_kg: s.produced.totalKg, wastage_kg: s.wastageKg, yield_pct: s.yieldPct,
     bags_sold: s.emptyBagsSold.bags, bags_sold_amount: s.emptyBagsSold.amount, bags_discarded: s.emptyBagsDiscarded.bags,
+    gp_passes: s.gatePasses.passes, gp_bags: s.gatePasses.bags, gp_kg: s.gatePasses.kg, gp_amount: s.gatePasses.amount,
   };
   PRODUCTS.forEach((p, i) => { out[PRODUCT_COLS[i]] = s.produced.byProduct[p]; });
   return out;
@@ -351,9 +497,11 @@ function sortNewestFirst(rows) {
 export {
   COLUMNS, PRODUCTS, PRODUCT_COLS, TYPES, OLD_TYPES, typeLabel, round2, isValidDate, monthOf,
   buildEntry, canEdit, inputFromRow, FIELD_LABELS, changedFields, describeFields, productionTotals, summarize, dailySummary, wheatStock, bagsInHand, lastDayOfMonth, prevMonth, localDate, sortNewestFirst,
+  PASS_COLS, productShares, productOf, productStock, gatePasses, nextPassNo, buildGatePass, passInput,
 };
 
 export default {
   COLUMNS, PRODUCTS, PRODUCT_COLS, TYPES, OLD_TYPES, typeLabel, round2, isValidDate, monthOf,
   buildEntry, canEdit, inputFromRow, FIELD_LABELS, changedFields, describeFields, productionTotals, summarize, dailySummary, wheatStock, bagsInHand, lastDayOfMonth, prevMonth, localDate, sortNewestFirst,
+  PASS_COLS, productShares, productOf, productStock, gatePasses, nextPassNo, buildGatePass, passInput,
 };

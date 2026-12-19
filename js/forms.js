@@ -8,9 +8,9 @@ import { api } from './api.js';
 import { h, icon, toast, hideToast, confirmModal, changeTable } from './ui.js';
 import { enterToNext, fmt, kg, rs, today } from './format.js';
 
-const NUM = new Set(['bags', 'weight_kg', 'rate_per_kg', 'rate_per_bag', 'amount', ...Calc.PRODUCT_COLS]);
-// Number fields accept "1,00,000" and spaces; the rules see the plain number.
-const clean = (name, v) => (NUM.has(name) ? String(v).replace(/[,\s]/g, '') : v);
+const NUM = new Set(['bags', 'weight_kg', 'rate_per_kg', 'rate_per_bag', 'amount', ...Calc.PRODUCT_COLS, 'pass_no', 'filling_kg', 'kanta_kg']);
+// Number fields accept "1,00,000" and spaces (and a typed − minus); the rules see the plain number.
+export const clean = (name, v) => (NUM.has(name) ? String(v).replace(/[,\s]/g, '').replace(/\u2212/g, '-') : v);
 
 let uid = 0;
 function field(name, { label, required, type = 'text', money, placeholder, col = 'col-md-4' }) {
@@ -206,17 +206,21 @@ function productionForm(ctx) {
     return v;
   };
   const tProducts = item('Products total', 'live-products'), tWaste = item('Wastage', 'live-wastage'), tYield = item('Yield', 'live-yield');
+  const tShares = item('Share of each product', 'live-shares');
   f = entryForm({
     type: 'PRODUCTION', label: 'Production', saveLabel: 'Save production', ctx,
     describe: (r) => `Production: ${fmt(r.bags)} bags, ${kg(r.weight_kg)} processed, ${kg(Calc.productionTotals(r).productsKg)} made`,
     build(b) {
       const row1 = h('div', { class: 'row' }, dateField(b.add), b.add('bags', { label: 'Wheat processed (bags)', required: true }), b.add('weight_kg', { label: 'Wheat processed (kg)', required: true }));
-      const products = h('div', { class: 'row' }, Calc.PRODUCTS.map((p, i) => b.add(Calc.PRODUCT_COLS[i], { label: p, placeholder: '0', col: 'col' })));
+      const products = h('div', { class: 'row' }, Calc.PRODUCTS.map((p, i) => b.add(Calc.PRODUCT_COLS[i], { label: p, placeholder: '0', col: 'col-6 col-md-3 col-xl' })));
       return {
         el: h('div', {}, stockText, row1, h('h4', { class: 'mb-2' }, 'Products made (kg)'), products, liveBox, warn, h('div', { class: 'row' }, b.add('note', { label: 'Note (optional)', col: 'col-12' }))),
         render(c, v) {
           const t = Calc.productionTotals(v);
           tProducts.textContent = kg(t.productsKg); tWaste.textContent = kg(t.wastageKg); tYield.textContent = fmt(t.yieldPct) + '%';
+          const sh = Calc.productShares(v);
+          const made = Calc.PRODUCTS.filter((p) => sh[p] > 0);
+          tShares.textContent = made.length ? made.map((p) => `${p} ${fmt(sh[p])}%`).join(' · ') : '–';
           const pe = b.f.showErrors ? c.errors.products : null;
           productsErr.hidden = !pe; productsErr.textContent = pe || '';
           liveBox.classList.toggle('border-danger', !!pe);
@@ -257,10 +261,32 @@ function discardForm(ctx) {
   });
 }
 
+// Opening stock or a stock count (D-052): kg to add per product, or with a minus to take off.
+function stockForm(ctx) {
+  const productsErr = h('div', { class: 'text-danger mb-3', role: 'alert', hidden: true });
+  return entryForm({
+    type: 'STOCK_ADJUST', label: 'Product stock correction', saveLabel: 'Save stock correction', ctx,
+    describe: (r) => 'Stock correction: ' + Calc.PRODUCTS.map((p, i) => [p, Number(r[Calc.PRODUCT_COLS[i]])]).filter(([, v]) => v).map(([p, v]) => `${p} ${fmt(v)} kg`).join(', '),
+    build(b) {
+      const products = h('div', { class: 'row' }, Calc.PRODUCTS.map((p, i) => b.add(Calc.PRODUCT_COLS[i], { label: p, placeholder: '0', col: 'col-6 col-md-3 col-xl' })));
+      return {
+        el: h('div', {}, h('div', { class: 'row' }, dateField(b.add), b.add('note', { label: 'Note (optional)', placeholder: 'e.g. opening stock, stock count', col: 'col-md-8' })),
+          h('h4', { class: 'mb-1' }, 'Kg to add to the stock'), h('p', { class: 'text-secondary small' }, 'For stock already in the mill (opening stock), or after counting: a plain number adds, a minus (−50) takes off.'),
+          products, productsErr),
+        render(c) {
+          const pe = b.f.showErrors ? c.errors.products : null;
+          productsErr.hidden = !pe; productsErr.textContent = pe || '';
+        },
+      };
+    },
+  });
+}
+
 const TABS = [
   { value: 'wheat', label: 'Wheat bought', icon: 'shopping-cart', types: ['WHEAT_IN'] },
   { value: 'production', label: 'Production', icon: 'building-factory-2', types: ['PRODUCTION'] },
   { value: 'bags', label: 'Empty bags', icon: 'paper-bag', types: ['EMPTY_BAGS_SOLD', 'EMPTY_BAGS_DISCARDED'] },
+  { value: 'stock', label: 'Product stock', icon: 'building-warehouse', types: ['STOCK_ADJUST'] },
 ];
 
 /**
@@ -270,7 +296,7 @@ const TABS = [
 export function createEntryCard(ctx) {
   let tab = 'wheat', editing = null, bagAction = 'sell';
   const formCtx = { rows: ctx.rows, onSaved: ctx.onSaved, onDone: () => stopEditing() };
-  const forms = { WHEAT_IN: wheatForm(formCtx), PRODUCTION: productionForm(formCtx), EMPTY_BAGS_SOLD: sellForm(formCtx), EMPTY_BAGS_DISCARDED: discardForm(formCtx) };
+  const forms = { WHEAT_IN: wheatForm(formCtx), PRODUCTION: productionForm(formCtx), EMPTY_BAGS_SOLD: sellForm(formCtx), EMPTY_BAGS_DISCARDED: discardForm(formCtx), STOCK_ADJUST: stockForm(formCtx) };
   Object.values(forms).forEach((f) => f.load(null));
 
   const tabLinks = TABS.map((t) => h('button', { type: 'button', class: 'nav-link', role: 'tab', 'data-tab': t.value, onclick: () => { if (!editing) { tab = t.value; render(); } } },
@@ -293,7 +319,13 @@ export function createEntryCard(ctx) {
     h('div', { class: 'd-flex align-items-center justify-content-between flex-wrap gap-3 mb-3' }, h('div', {}, inHandEl, usableEl), action.el),
     noBags, forms.EMPTY_BAGS_SOLD.el, forms.EMPTY_BAGS_DISCARDED.el);
 
-  const el = h('div', { class: 'card' }, header, h('div', { class: 'card-body' }, banner, panes.wheat, panes.production, panes.bags));
+  // Product stock: kg in hand per product, then the correction form.
+  const stockList = h('div', { class: 'datagrid mb-3', 'data-testid': 'product-stock' });
+  panes.stock = h('div', { role: 'tabpanel' },
+    h('p', { class: 'text-secondary' }, 'Product stock in hand = made (Production) + corrections − sent out on gate passes.'),
+    stockList, h('h3', { class: 'mb-2' }, 'Correct the stock'), forms.STOCK_ADJUST.el);
+
+  const el = h('div', { class: 'card' }, header, h('div', { class: 'card-body' }, banner, panes.wheat, panes.production, panes.bags, panes.stock));
 
   function render() {
     const active = editing ? TABS.find((t) => t.types.includes(editing.type)).value : tab;
@@ -326,6 +358,9 @@ export function createEntryCard(ctx) {
     forms.EMPTY_BAGS_DISCARDED.el.hidden = act !== 'discard';
     forms.EMPTY_BAGS_SOLD.setOff(usable <= 0);
     forms.EMPTY_BAGS_DISCARDED.setOff(usable <= 0);
+    const stock = Calc.productStock(rows);
+    stockList.replaceChildren(...Calc.PRODUCTS.map((p) => h('div', { class: 'datagrid-item' }, h('div', { class: 'datagrid-title' }, p),
+      h('div', { class: 'datagrid-content fw-bold' + (stock[p] < 0 ? ' text-danger' : ''), 'data-product': p }, kg(stock[p])))));
     Object.values(forms).forEach((f) => f.render());
   }
 

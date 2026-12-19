@@ -10,6 +10,7 @@ self.PRECACHE = [
   "js/csv.js",
   "js/format.js",
   "js/forms.js",
+  "js/gatepass.js",
   "js/grid.js",
   "js/papa.js",
   "js/pwa.js",

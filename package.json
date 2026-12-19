@@ -1,7 +1,7 @@
 {
   "name": "mill-management-software",
   "productName": "Mill Management Software",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Simple daily register for a flour mill in the browser: wheat bought, production, empty bags. Data stays as CSV files in a folder on your computer.",
   "private": true,
   "license": "UNLICENSED",

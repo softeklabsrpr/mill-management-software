@@ -9,11 +9,12 @@ import { fmt, kg, today, when, monthLabel } from './format.js';
 import { summaryCards } from './cards.js';
 import { createEntryCard } from './forms.js';
 import { createEntriesGrid } from './grid.js';
+import { createGatePassPage, printPass, slipSettings } from './gatepass.js';
 import { initPWA } from './pwa.js';
 
-const PAGES = { entries: 'Entries', history: 'History', settings: 'Settings' };
+const PAGES = { entries: 'Entries', gatepass: 'Gate pass', history: 'History', settings: 'Settings' };
 const state = { rows: [], months: [], dataDir: '', undo: null, page: 'entries', historyMonth: null };
-let entryCard, recentGrid, historyGrid;
+let entryCard, recentGrid, historyGrid, gatePage;
 
 // ---------- theme: Tabler's data-bs-theme and AG Grid's own data-ag-theme-mode switch together ----------
 // Light unless the user picked dark (saved in localStorage); the OS preference is ignored. js/theme.js sets it before first paint.
@@ -63,11 +64,36 @@ async function undo() {
   if (res.ok && res.label) toast({ kind: 'info', title: 'Undone', message: `Undid: ${res.label}` });
   else if (!res.ok) toast({ kind: 'danger', title: 'Could not undo', message: res.error, sticky: true });
   entryCard.stopEditing();
+  gatePage.stopEditing();
   await refresh();
+}
+
+// The saved gate pass a GATE_PASS row belongs to.
+const passOf = (r) => Calc.gatePasses(state.rows.filter((x) => x.type === 'GATE_PASS' && x.date === r.date && x.pass_no === r.pass_no))[0];
+
+// Delete a whole gate pass (all its items) after asking first; Try again on failure, Undo afterwards.
+async function deletePass(p) {
+  const what = `Gate pass ${p.pass_no} · ${p.party} · ${p.items.length} ${p.items.length === 1 ? 'item' : 'items'}, ${fmt(p.bags)} bags, ${kg(p.kg)}`;
+  const yes = await confirmModal({
+    title: 'Delete this gate pass?',
+    body: [h('div', {}, `${p.date} · ${what}`), h('div', { class: 'mt-2' }, 'All its items are deleted. A backup is kept, and you can press Undo afterwards.')],
+    ok: 'Delete', cancel: 'Keep it', danger: true,
+  });
+  if (!yes) return;
+  const run = async () => {
+    hideToast('delete-failed');
+    const res = await api.deleteGatePass(p.date, p.pass_no);
+    if (res.ok) toast({ kind: 'info', title: 'Deleted', message: `${p.date} · ${what}. Press Undo at the top to bring it back.` });
+    else toast({ kind: 'danger', id: 'delete-failed', title: 'Not deleted', message: res.error, sticky: true, actions: [{ label: 'Try again', onClick: run }] });
+    if (gatePage.editing && gatePage.editing.pass_no === p.pass_no && gatePage.editing.date === p.date) gatePage.stopEditing();
+    await refresh();
+  };
+  await run();
 }
 
 // Delete one entry after asking first. A failed delete offers Try again; a done one can be undone.
 async function deleteEntry(r) {
+  if (r.type === 'GATE_PASS') { const p = passOf(r); if (p) await deletePass(p); return; }
   const what = [Calc.typeLabel(r.type), r.bags && fmt(r.bags) + ' bags', r.weight_kg && kg(r.weight_kg)].filter(Boolean).join(', ');
   const yes = await confirmModal({
     title: 'Delete this entry?',
@@ -86,9 +112,11 @@ async function deleteEntry(r) {
 }
 
 function editEntry(r) {
+  if (r.type === 'GATE_PASS') { const p = passOf(r); if (p) { go('gatepass'); gatePage.edit(p); } return; }
   go('entries');
   entryCard.edit(r);
 }
+const printRow = (r) => { const p = passOf(r); if (p) printPass(p); };
 
 // ---------- pages ----------
 function go(page) {
@@ -115,6 +143,7 @@ function render() {
   $('undoBtn').disabled = !state.undo;
   $('undoBtn').title = state.undo ? `Undo: ${state.undo}` : 'Nothing to undo';
   if (state.page === 'entries') renderEntries();
+  if (state.page === 'gatepass') gatePage.refresh();
   if (state.page === 'history') renderHistory();
   if (state.page === 'settings') renderSettings();
 }
@@ -123,7 +152,7 @@ function render() {
 const entriesPane = { cards: h('div', { class: 'mb-3' }) };
 function buildEntries() {
   entryCard = createEntryCard({ rows: () => state.rows, onSaved: refresh });
-  recentGrid = createEntriesGrid({ onEdit: (r) => entryCard.edit(r), onDelete: deleteEntry });
+  recentGrid = createEntriesGrid({ onEdit: editEntry, onDelete: deleteEntry, onPrint: printRow });
   $('page-entries').replaceChildren(
     entriesPane.cards,
     h('div', { class: 'mb-3' }, entryCard.el),
@@ -141,7 +170,7 @@ function renderEntries() {
 // History: pick a month, see its summary cards (stock and bags in hand as at the month's end) and its table.
 const historyPane = { select: h('select', { class: 'form-select', id: 'monthSelect', 'aria-label': 'Month' }), note: h('div', { class: 'text-secondary' }), cards: h('div', { class: 'mb-3' }), body: h('div') };
 function buildHistory() {
-  historyGrid = createEntriesGrid({ onEdit: editEntry, onDelete: deleteEntry });
+  historyGrid = createEntriesGrid({ onEdit: editEntry, onDelete: deleteEntry, onPrint: printRow });
   historyPane.select.addEventListener('change', () => { state.historyMonth = historyPane.select.value; historyGrid.reset(state.historyMonth); renderHistory(); });
   historyPane.body.append(
     h('div', { class: 'card mb-3' }, h('div', { class: 'card-body' }, h('div', { class: 'row g-3 align-items-end' },
@@ -240,7 +269,16 @@ async function renderSettings() {
         })))),
     log.length > logShown && h('div', { class: 'card-footer' }, h('button', { type: 'button', class: 'btn', onclick: () => { logShown += LOG_PAGE; renderSettings(); } }, 'Show older changes')));
 
-  $('page-settings').replaceChildren(folder, backupsCard, logCard);
+  // The printed gate pass: the mill's name at the top, and whether rates and amounts are printed. Kept in this browser.
+  const nameInput = h('input', { class: 'form-control', id: 'slipName', value: slipSettings.name, placeholder: 'e.g. Shree Example Flour Mill', oninput: (e) => { slipSettings.name = e.target.value.trim(); } });
+  const ratesBox = h('input', { class: 'form-check-input', type: 'checkbox', id: 'slipRates', onchange: (e) => { slipSettings.rates = e.target.checked; } });
+  ratesBox.checked = slipSettings.rates;
+  const slipCard = cardOf('printer', 'Printed gate pass', 'What the gate pass slip shows when you press Print. Saved in this browser.',
+    h('div', { class: 'card-body' },
+      h('div', { class: 'mb-3' }, h('label', { class: 'form-label', for: 'slipName' }, 'Mill name (printed at the top)'), nameInput),
+      h('label', { class: 'form-check' }, ratesBox, h('span', { class: 'form-check-label' }, 'Print rates and amounts on the gate pass'))));
+
+  $('page-settings').replaceChildren(folder, slipCard, backupsCard, logCard);
 }
 
 // ---------- start ----------
@@ -264,8 +302,10 @@ function init() {
   for (const a of $('pageTabs').querySelectorAll('[data-page]')) a.addEventListener('click', (e) => { e.preventDefault(); go(a.dataset.page); });
   addEventListener('hashchange', () => { if ($('start').hidden) go(location.hash.slice(1)); });
   buildEntries();
+  gatePage = createGatePassPage({ rows: () => state.rows, onSaved: refresh, onDelete: deletePass, onPrint: printPass });
+  $('page-gatepass').replaceChildren(gatePage.el);
   buildHistory();
-  initPWA(() => !!entryCard.editing);
+  initPWA(() => !!entryCard.editing || !!gatePage.editing);
   boot();
 }
 

@@ -8,7 +8,7 @@
        style-src needs 'unsafe-inline' because AG Grid's Theming API injects its own theme styles at run time. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Mill Management Software</title>
-  <meta name="description" content="Daily flour mill register: wheat bought, production, empty bags. Your data stays as CSV files in a folder on your computer.">
+  <meta name="description" content="Daily flour mill register: wheat bought, production, empty bags, gate passes and product stock. Your data stays as CSV files in a folder on your computer.">
   <meta name="theme-color" content="#182433">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -32,6 +32,7 @@
         <span class="badge bg-secondary-lt me-3" data-testid="app-version" id="headerVersion"></span>
         <ul class="navbar-nav" id="pageTabs" role="tablist" aria-label="Pages" hidden>
           <li class="nav-item" role="presentation"><a class="nav-link" href="#entries" role="tab" data-page="entries"><span class="nav-link-icon"><i class="ti ti-clipboard-list icon"></i></span><span class="nav-link-title">Entries</span></a></li>
+          <li class="nav-item" role="presentation"><a class="nav-link" href="#gatepass" role="tab" data-page="gatepass"><span class="nav-link-icon"><i class="ti ti-truck-delivery icon"></i></span><span class="nav-link-title">Gate pass</span></a></li>
           <li class="nav-item" role="presentation"><a class="nav-link" href="#history" role="tab" data-page="history"><span class="nav-link-icon"><i class="ti ti-calendar-month icon"></i></span><span class="nav-link-title">History</span></a></li>
           <li class="nav-item" role="presentation"><a class="nav-link" href="#settings" role="tab" data-page="settings"><span class="nav-link-icon"><i class="ti ti-settings icon"></i></span><span class="nav-link-title">Settings</span></a></li>
         </ul>
@@ -102,6 +103,7 @@
           </div>
 
           <div id="page-entries" data-page-pane="entries" hidden></div>
+          <div id="page-gatepass" data-page-pane="gatepass" hidden></div>
           <div id="page-history" data-page-pane="history" hidden></div>
           <div id="page-settings" data-page-pane="settings" hidden></div>
         </div>
@@ -119,8 +121,11 @@
     </div>
   </div>
 
+  <!-- The gate pass slip being printed (only this prints, see js/gatepass.js) -->
+  <div class="d-none d-print-block" id="printArea"></div>
+
   <!-- A day's entries (or the old hidden entries) -->
-  <div class="offcanvas offcanvas-bottom h-auto" tabindex="-1" id="dayDrawer" aria-labelledby="dayDrawerTitle">
+  <div class="offcanvas offcanvas-bottom h-auto d-print-none" tabindex="-1" id="dayDrawer" aria-labelledby="dayDrawerTitle">
     <div class="offcanvas-header">
       <h2 class="offcanvas-title" id="dayDrawerTitle"></h2>
       <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
@@ -148,10 +153,10 @@
   </div>
 
   <!-- Messages: Saved, Not saved (Try again), Undone, ... -->
-  <div class="toast-container position-fixed bottom-0 end-0 p-3" id="toasts"></div>
+  <div class="toast-container position-fixed bottom-0 end-0 p-3 d-print-none" id="toasts"></div>
 
   <!-- Update prompt (shown when a new version has downloaded and is waiting) -->
-  <div class="toast-container position-fixed bottom-0 start-0 p-3">
+  <div class="toast-container position-fixed bottom-0 start-0 p-3 d-print-none">
     <div class="toast" id="updateToast" role="status" aria-live="polite">
       <div class="toast-header">
         <i class="ti ti-refresh icon text-primary me-2"></i><strong class="me-auto">Update available</strong>
