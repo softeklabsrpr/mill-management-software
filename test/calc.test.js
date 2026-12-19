@@ -1,7 +1,6 @@
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const Calc = require('../src/shared/calc');
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import Calc from '../js/calc.js';
 
 // Build a saved row the way the app does (checks run against the rows saved so far).
 let seq = 0;

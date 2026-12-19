@@ -1,0 +1,282 @@
+// The entries table (AG Grid Community, default Quartz theme), on Entries (this + last month) and History (one month).
+// D-043: an "Entry type" switch picks the view: By day (one row per date, grouped columns, a total row; a day opens
+// in the drawer with its entries and Edit / Delete) or one view per type with only that type's columns.
+// D-044: no column filters; click a column name to sort. The only filters are the dates and the Entry type switch.
+// Old SOLD/PROCESSED/PRODUCED rows are in no view and no sum; a note above the table opens them.
+import Calc from './calc.js';
+import { $, h, icon } from './ui.js';
+import { dayLabel, fmt, rs } from './format.js';
+import { segmented } from './forms.js';
+
+const VIEWS = [
+  { value: 'day', label: 'By day', icon: 'calendar' },
+  { value: 'WHEAT_IN', label: 'Wheat bought', icon: 'shopping-cart' },
+  { value: 'PRODUCTION', label: 'Production', icon: 'building-factory-2' },
+  { value: 'BAGS', label: 'Empty bags', icon: 'paper-bag' },
+];
+const BAG_TYPES = ['EMPTY_BAGS_SOLD', 'EMPTY_BAGS_DISCARDED'];
+const inView = (view, r) => (view === 'BAGS' ? BAG_TYPES.includes(r.type) : r.type === view);
+
+// Every number cell, in every view and the drawer: 0 or nothing shows as a light dash.
+const DASH = '–';
+const isZero = (v) => v == null || v === '' || Number(v) === 0 || !Number.isFinite(Number(v));
+function show(kind, v) {
+  if (isZero(v)) return DASH;
+  if (kind === 'rs') return rs(v);
+  if (kind === 'pct') return fmt(v) + '%';
+  return fmt(v);
+}
+const n = (v) => (v === '' || v == null ? null : Number(v));
+
+// Date filter: from only = that one day; from and to = the range.
+function inRange(date, from, to) {
+  if (!from) return true;
+  return to ? date >= from && date <= to : date === from;
+}
+
+function actionBadge(row) {
+  if (row.isTotal) return h('span', { class: 'fw-bold' }, `Sold ${fmt(row.sold)} · Discarded ${fmt(row.discarded)}`);
+  const sold = row.type === 'EMPTY_BAGS_SOLD';
+  return h('span', { class: 'badge ' + (sold ? 'bg-primary-lt' : 'bg-secondary-lt') }, sold ? 'Sold' : 'Discarded');
+}
+
+// Columns of one entry type: used by its table view and by its section in the day drawer.
+// kind: 'n' (count), 'kg', 'rs' (₹), 'pct' -> right-aligned numbers; 'text'; 'action' (badge).
+const PRODUCT_FIELDS = Calc.PRODUCTS.map((p, i) => ({ label: p + ' kg', kind: 'kg', get: (r) => n(r[Calc.PRODUCT_COLS[i]]) }));
+const ENTRY_COLS = {
+  WHEAT_IN: [
+    { label: 'Bags', kind: 'n', get: (r) => n(r.bags) },
+    { label: 'Kg', kind: 'kg', get: (r) => n(r.weight_kg) },
+    { label: 'Rate ₹/kg', kind: 'rs', get: (r) => n(r.rate_per_kg) },
+    { label: 'Amount ₹', kind: 'rs', get: (r) => n(r.amount) },
+    { label: 'Supplier', kind: 'text', get: (r) => r.party },
+    { label: 'Note', kind: 'text', get: (r) => r.note, flex: true },
+  ],
+  PRODUCTION: [
+    { label: 'Wheat bags', kind: 'n', get: (r) => n(r.bags) },
+    { label: 'Wheat kg', kind: 'kg', get: (r) => n(r.weight_kg) },
+    ...PRODUCT_FIELDS,
+    { label: 'Total products kg', kind: 'kg', get: (r) => Calc.productionTotals(r).productsKg },
+    { label: 'Wastage kg', kind: 'kg', get: (r) => Calc.productionTotals(r).wastageKg },
+    { label: 'Yield %', kind: 'pct', get: (r) => Calc.productionTotals(r).yieldPct },
+    { label: 'Note', kind: 'text', get: (r) => r.note, flex: true },
+  ],
+  BAGS: [
+    { label: 'Action', kind: 'action', get: (r) => (r.isTotal ? 'Total' : r.type === 'EMPTY_BAGS_SOLD' ? 'Sold' : 'Discarded') },
+    { label: 'Bags', kind: 'n', get: (r) => n(r.bags) },
+    { label: 'Rate ₹/bag', kind: 'rs', get: (r) => (r.type === 'EMPTY_BAGS_SOLD' && n(r.bags) ? Calc.round2(Number(r.amount) / Number(r.bags)) : null) },
+    { label: 'Amount ₹', kind: 'rs', get: (r) => n(r.amount) },
+    { label: 'Buyer', kind: 'text', get: (r) => r.party },
+    { label: 'Reason / note', kind: 'text', get: (r) => r.note, flex: true },
+  ],
+};
+// Old rows (drawer only): what they hold, so they can be checked before deleting.
+const OLD_COLS = [
+  { label: 'Date', kind: 'text', get: (r) => r.date },
+  { label: 'Type', kind: 'text', get: (r) => Calc.typeLabel(r.type) + (r.product ? ': ' + r.product : '') },
+  { label: 'Bags', kind: 'n', get: (r) => n(r.bags) },
+  { label: 'Kg', kind: 'kg', get: (r) => n(r.weight_kg) },
+  { label: 'Amount ₹', kind: 'rs', get: (r) => n(r.amount) },
+  { label: 'Note', kind: 'text', get: (r) => r.note },
+];
+
+// Total line of a type view, shaped like an entry so the same columns read it.
+function totalOf(view, rows) {
+  const s = Calc.summarize(rows);
+  if (view === 'WHEAT_IN') {
+    return { isTotal: true, date: 'Total', type: view, bags: s.wheatIn.bags, weight_kg: s.wheatIn.kg, amount: s.wheatIn.amount,
+      rate_per_kg: s.wheatIn.kg ? Calc.round2(s.wheatIn.amount / s.wheatIn.kg) : null };
+  }
+  if (view === 'PRODUCTION') {
+    const t = { isTotal: true, date: 'Total', type: view, bags: s.processed.bags, weight_kg: s.processed.kg };
+    Calc.PRODUCTS.forEach((p, i) => { t[Calc.PRODUCT_COLS[i]] = s.produced.byProduct[p]; });
+    return t;
+  }
+  return { isTotal: true, date: 'Total', type: 'TOTAL', sold: s.emptyBagsSold.bags, discarded: s.emptyBagsDiscarded.bags,
+    bags: s.emptyBagsSold.bags + s.emptyBagsDiscarded.bags, amount: s.emptyBagsSold.amount };
+}
+
+// AG Grid column from a column spec. Same widths in every view.
+function numCol(headerName, valueGetter, kind, extra) {
+  return {
+    headerName, valueGetter, width: kind === 'rs' ? 130 : 112, minWidth: 90,
+    headerClass: 'ag-right-aligned-header',
+    valueFormatter: (p) => show(kind, p.value),
+    cellClass: (p) => (isZero(p.value) ? ['ag-right-aligned-cell', 'text-secondary'] : ['ag-right-aligned-cell']),
+    ...extra,
+  };
+}
+function gridCol(c) {
+  if (c.kind === 'text') return { headerName: c.label, valueGetter: (p) => c.get(p.data) || '', minWidth: 140, ...(c.flex ? { flex: 1, tooltipValueGetter: (p) => p.value } : {}) };
+  if (c.kind === 'action') return { headerName: c.label, valueGetter: (p) => c.get(p.data), cellRenderer: (p) => actionBadge(p.data), minWidth: 130, width: 130 };
+  return numCol(c.label, (p) => c.get(p.data), c.kind);
+}
+const dateCol = { headerName: 'Date', field: 'date', width: 170, minWidth: 150, pinned: 'left', valueFormatter: (p) => dayLabel(p.value) };
+
+function actionButtons(r, { onEdit, onDelete }) {
+  return h('div', { class: 'd-flex align-items-center gap-1 h-100' },
+    onEdit && Calc.canEdit(r) && h('button', { type: 'button', class: 'btn btn-sm btn-icon btn-ghost-primary', 'aria-label': 'Edit entry', title: 'Edit this entry', onclick: () => onEdit(r) }, icon('pencil')),
+    onDelete && h('button', { type: 'button', class: 'btn btn-sm btn-icon btn-ghost-danger', 'aria-label': 'Delete entry', title: 'Delete this entry', onclick: () => onDelete(r) }, icon('trash')));
+}
+
+// One small table in the day drawer.
+function entryTable(title, cols, rows, handlers, testId) {
+  const body = rows.length === 0 ? h('div', { class: 'card-body text-secondary' }, 'Nothing entered.') : h('div', { class: 'table-responsive' },
+    h('table', { class: 'table table-sm table-vcenter card-table' },
+      h('thead', {}, h('tr', {}, cols.map((c) => h('th', { class: c.kind === 'text' || c.kind === 'action' ? '' : 'text-end' }, c.label)), h('th', { class: 'w-1' }))),
+      h('tbody', {}, rows.map((r) => h('tr', {},
+        cols.map((c) => {
+          const v = c.get(r);
+          if (c.kind === 'action') return h('td', {}, actionBadge(r));
+          if (c.kind === 'text') return h('td', {}, v || '');
+          return h('td', { class: 'text-end' + (isZero(v) ? ' text-secondary' : '') }, show(c.kind, v));
+        }),
+        h('td', {}, actionButtons(r, handlers)))))));
+  return h('div', { class: 'card mb-3', 'data-testid': testId }, h('div', { class: 'card-header' }, h('h3', { class: 'card-title' }, title)), body);
+}
+
+const drawer = () => tabler.Offcanvas.getOrCreateInstance($('dayDrawer'));
+
+/**
+ * The table card. handlers: { onEdit(row), onDelete(row) }. Returns { el, setRows(rows) }.
+ * defaultMonth (YYYY-MM): the date pickers open on that month.
+ */
+export function createEntriesGrid(handlers, { defaultMonth } = {}) {
+  let rows = [], view = 'day', open = null, grid = null;
+  const countEl = h('span', { 'data-testid': 'grid-count' });
+  const oldBtn = h('button', { type: 'button', class: 'btn btn-link btn-sm px-0', 'data-testid': 'old-note', hidden: true, onclick: () => openDrawer('old') });
+  const viewSwitch = segmented('Entry type', VIEWS, view, (v) => { view = v; build(); });
+  viewSwitch.el.setAttribute('data-testid', 'view-switch');
+  const from = h('input', { type: 'date', class: 'form-control', id: 'from' + Math.random().toString(36).slice(2), 'aria-label': 'Date from' });
+  const to = h('input', { type: 'date', class: 'form-control', 'aria-label': 'Date to' });
+  if (defaultMonth) { from.min = to.min = defaultMonth + '-01'; from.max = to.max = Calc.lastDayOfMonth(defaultMonth); }
+  const clearBtn = h('button', { type: 'button', class: 'btn', disabled: true, onclick: () => { from.value = ''; to.value = ''; update(); } }, icon('calendar-x'), 'Clear filters');
+  const dayHint = h('div', { class: 'card-body border-bottom py-2 text-secondary small' }, icon('info-circle'), ' Click a day to see its entries, and to edit or delete one.');
+  const gridBox = h('div', { 'data-testid': 'entries-grid', role: 'region', 'aria-label': 'Entries' });
+  const el = h('div', { class: 'card' },
+    h('div', { class: 'card-header' }, viewSwitch.el, h('div', { class: 'card-actions text-secondary text-end' }, countEl, h('div', {}, oldBtn))),
+    h('div', { class: 'card-body border-bottom' }, h('div', { class: 'row g-2 align-items-end' },
+      h('div', { class: 'col-sm-3 col-lg-2' }, h('label', { class: 'form-label', for: from.id }, 'Date'), from),
+      h('div', { class: 'col-sm-3 col-lg-2' }, h('label', { class: 'form-label' }, 'To (optional)'), to),
+      h('div', { class: 'col-auto' }, clearBtn),
+      h('div', { class: 'col text-secondary small' }, 'One day: pick it in Date. A range: pick Date and To.'))),
+    dayHint, gridBox);
+  from.addEventListener('change', update);
+  to.addEventListener('change', update);
+
+  const shown = () => rows.filter((r) => inRange(r.date, from.value, to.value));
+  const oldRows = () => Calc.sortNewestFirst(rows.filter((r) => !Calc.TYPES[r.type]));
+
+  function data() {
+    const inDates = shown();
+    if (view === 'day') {
+      const d = Calc.dailySummary(inDates);
+      return { rowData: d.days, pinned: [{ isTotal: true, date: 'Total', ...d.total }], total: Calc.dailySummary(rows).days.length, unit: 'days' };
+    }
+    const mine = Calc.sortNewestFirst(inDates.filter((r) => inView(view, r)));
+    return { rowData: mine, pinned: [totalOf(view, mine)], total: rows.filter((r) => inView(view, r)).length, unit: 'entries' };
+  }
+
+  function columns() {
+    if (view === 'day') {
+      const sum = (headerName, field, kind) => numCol(headerName, (p) => p.data[field], kind, { colId: field });
+      return [
+        dateCol,
+        { headerName: 'Wheat bought', children: [sum('Bags', 'wheat_bags', 'n'), sum('Kg', 'wheat_kg', 'kg'), sum('Amount ₹', 'wheat_amount', 'rs')] },
+        { headerName: 'Production', children: [sum('Wheat bags', 'prod_bags', 'n'), sum('Wheat kg', 'prod_kg', 'kg'),
+          ...Calc.PRODUCTS.map((p, i) => sum(p + ' kg', Calc.PRODUCT_COLS[i], 'kg')), sum('Total products kg', 'products_kg', 'kg'), sum('Wastage kg', 'wastage_kg', 'kg')] },
+        { headerName: 'Empty bags', children: [sum('Sold', 'bags_sold', 'n'), sum('₹ from sales', 'bags_sold_amount', 'rs'), sum('Discarded', 'bags_discarded', 'n')] },
+        { headerName: '', colId: 'view', width: 100, pinned: 'right', sortable: false, resizable: false,
+          cellRenderer: (p) => (p.data.isTotal ? null : h('div', { class: 'd-flex align-items-center h-100' },
+            h('button', { type: 'button', class: 'btn btn-sm', 'aria-label': `View ${p.data.date}`, onclick: (e) => { e.stopPropagation(); openDrawer(p.data.date); } }, icon('eye'), 'View'))) },
+      ];
+    }
+    const cols = [dateCol, ...ENTRY_COLS[view].map(gridCol)];
+    cols.push({ headerName: '', colId: 'actions', width: 96, pinned: 'right', sortable: false, resizable: false,
+      cellRenderer: (p) => (p.data.isTotal ? null : actionButtons(p.data, handlers)) });
+    return cols;
+  }
+
+  // A new grid for each view (its columns differ), as v1 did.
+  function build() {
+    grid?.destroy();
+    const { createGrid, themeQuartz, ModuleRegistry, AllCommunityModule } = agGrid;
+    if (ModuleRegistry && AllCommunityModule) ModuleRegistry.registerModules([AllCommunityModule]);
+    const d = data();
+    grid = createGrid(gridBox, {
+      theme: themeQuartz,
+      rowData: d.rowData,
+      pinnedBottomRowData: d.pinned,
+      columnDefs: columns(),
+      defaultColDef: { sortable: true, filter: false, resizable: true, suppressHeaderMenuButton: true, suppressHeaderFilterButton: true },
+      getRowId: (p) => (p.data.isTotal ? 'total' : view === 'day' ? 'd' + p.data.date : p.data.id || p.data.created_at + p.data.date),
+      getRowClass: (p) => (p.node.rowPinned ? 'fw-bold' : ''),
+      onRowClicked: view === 'day' ? (e) => { if (!e.node.rowPinned) openDrawer(e.data.date); } : undefined,
+      domLayout: 'autoHeight',
+      pagination: true,
+      paginationPageSize: 50,
+      overlayNoRowsTemplate: 'No entries to show.',
+      suppressColumnVirtualisation: true,
+      animateRows: false,
+    });
+    gridBox.dataset.view = view;
+    dayHint.hidden = view !== 'day';
+    showCount(d);
+  }
+
+  function showCount(d) {
+    countEl.textContent = `Showing ${fmt(d.rowData.length)} of ${fmt(d.total)} ${d.unit}`;
+    gridBox.dataset.rowCount = d.rowData.length;
+    const old = oldRows().length;
+    oldBtn.hidden = !old;
+    oldBtn.textContent = `${fmt(old)} old ${old === 1 ? 'entry' : 'entries'} hidden · Show`;
+    clearBtn.disabled = !from.value && !to.value;
+  }
+
+  function update() {
+    if (!grid) { build(); return; }
+    const d = data();
+    grid.setGridOption('rowData', d.rowData);
+    grid.setGridOption('pinnedBottomRowData', d.pinned);
+    showCount(d);
+    if (open && $('dayDrawer').dataset.owner === el.dataset.owner) {
+      fillDrawer();
+      // The button that had focus may be gone (a deleted entry): keep focus in the drawer so Esc still closes it.
+      if (!$('dayDrawer').contains(document.activeElement)) $('dayDrawer').focus();
+    }
+  }
+
+  // open: a date (that day's entries) or 'old' (the old hidden entries).
+  el.dataset.owner = Math.random().toString(36).slice(2);
+  function fillDrawer() {
+    const dayRows = open !== 'old' ? Calc.sortNewestFirst(rows.filter((r) => r.date === open)) : [];
+    const edit = handlers.onEdit && ((r) => { drawer().hide(); handlers.onEdit(r); });
+    const hs = { onEdit: edit, onDelete: handlers.onDelete };
+    const oldShown = open === 'old' ? oldRows() : dayRows.filter((r) => !Calc.TYPES[r.type]);
+    $('dayDrawerTitle').textContent = open === 'old' ? 'Old entries (not in the table or totals)' : dayLabel(open);
+    $('dayDrawerBody').replaceChildren(
+      ...(open !== 'old' ? [
+        entryTable('Wheat bought', ENTRY_COLS.WHEAT_IN, dayRows.filter((r) => r.type === 'WHEAT_IN'), hs, 'day-wheat'),
+        entryTable('Production', ENTRY_COLS.PRODUCTION, dayRows.filter((r) => r.type === 'PRODUCTION'), hs, 'day-production'),
+        entryTable('Empty bags', ENTRY_COLS.BAGS, dayRows.filter((r) => BAG_TYPES.includes(r.type)), hs, 'day-bags'),
+      ] : []),
+      ...(open === 'old' || oldShown.length ? [entryTable('Old entries', OLD_COLS, oldShown, { onDelete: handlers.onDelete }, 'day-old')] : []));
+  }
+  function openDrawer(what) {
+    open = what;
+    $('dayDrawer').dataset.owner = el.dataset.owner;
+    $('dayDrawer').addEventListener('hidden.bs.offcanvas', () => { open = null; }, { once: true });
+    fillDrawer();
+    drawer().show();
+  }
+
+  return {
+    el,
+    setRows(next) { rows = next; update(); },
+    // Clear the dates (History: another month starts with its filters cleared).
+    reset(month) {
+      from.value = ''; to.value = '';
+      if (month) { from.min = to.min = month + '-01'; from.max = to.max = Calc.lastDayOfMonth(month); }
+    },
+  };
+}

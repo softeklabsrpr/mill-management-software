@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en" data-bs-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <!-- Everything is served from this site (vendor/ holds pinned library copies). connect-src 'self' means no script can send data anywhere else.
+       style-src needs 'unsafe-inline' because AG Grid's Theming API injects its own theme styles at run time. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Mill Management Software</title>
+  <meta name="description" content="Daily flour mill register: wheat bought, production, empty bags. Your data stays as CSV files in a folder on your computer.">
+  <meta name="theme-color" content="#182433">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+
+  <!-- Pinned: @tabler/core 1.8.2, @tabler/icons-webfont 3.58.0, ag-grid-community 37.0.0, papaparse 5.7.1. See vendor/README.md.
+       There is no custom CSS: every class is Tabler's, and the tables use AG Grid's default Quartz theme. -->
+  <link rel="stylesheet" href="vendor/tabler/tabler.min.css">
+  <link rel="stylesheet" href="vendor/tabler-icons/tabler-icons.min.css">
+  <script src="js/version.js"></script>
+  <script defer src="vendor/tabler/tabler.min.js"></script>
+  <script defer src="vendor/ag-grid-community/ag-grid-community.min.js"></script>
+  <script defer src="vendor/papaparse/papaparse.min.js"></script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <div class="page">
+    <header class="navbar navbar-expand d-print-none">
+      <div class="container-xl">
+        <a class="navbar-brand navbar-brand-autodark pe-2" href="./"><i class="ti ti-wheat fs-1 text-primary me-2"></i>Mill Management Software</a>
+        <span class="badge bg-secondary-lt me-3" data-testid="app-version" id="headerVersion"></span>
+        <ul class="navbar-nav" id="pageTabs" role="tablist" aria-label="Pages" hidden>
+          <li class="nav-item" role="presentation"><a class="nav-link" href="#entries" role="tab" data-page="entries"><span class="nav-link-icon"><i class="ti ti-clipboard-list icon"></i></span><span class="nav-link-title">Entries</span></a></li>
+          <li class="nav-item" role="presentation"><a class="nav-link" href="#history" role="tab" data-page="history"><span class="nav-link-icon"><i class="ti ti-calendar-month icon"></i></span><span class="nav-link-title">History</span></a></li>
+          <li class="nav-item" role="presentation"><a class="nav-link" href="#settings" role="tab" data-page="settings"><span class="nav-link-icon"><i class="ti ti-settings icon"></i></span><span class="nav-link-title">Settings</span></a></li>
+        </ul>
+        <div class="navbar-nav flex-row align-items-center gap-2 ms-auto">
+          <span class="badge bg-blue-lt" id="folderBadge" title="Your data folder" hidden><i class="ti ti-folder icon me-1"></i><span id="folderName"></span></span>
+          <button type="button" class="btn" id="undoBtn" title="Nothing to undo" disabled hidden><i class="ti ti-arrow-back-up icon"></i>Undo</button>
+          <button type="button" class="btn btn-icon" id="themeBtn" aria-label="Switch between dark and light theme" title="Dark or light theme"><i class="ti ti-moon icon"></i></button>
+        </div>
+      </div>
+    </header>
+
+    <div class="page-wrapper">
+      <div class="page-header d-print-none" id="pageHeader" hidden>
+        <div class="container-xl">
+          <div class="page-pretitle">Daily mill register</div>
+          <h2 class="page-title" id="pageTitle"></h2>
+        </div>
+      </div>
+
+      <div class="page-body">
+        <div class="container-xl">
+          <div class="alert alert-danger" id="dataError" role="alert" hidden>
+            <div class="d-flex"><div><i class="ti ti-alert-circle icon alert-icon"></i></div>
+              <div><h4 class="alert-title">Problem with the data folder</h4><div class="text-secondary" id="dataErrorText"></div></div></div>
+          </div>
+
+          <!-- Shown until a folder is open -->
+          <div id="start" hidden>
+            <div class="row justify-content-center py-4">
+              <div class="col-12 col-md-10 col-lg-8">
+                <div class="card card-md">
+                  <div class="card-body">
+                    <div class="alert alert-danger" id="unsupportedAlert" role="alert" hidden>
+                      <div class="d-flex"><div><i class="ti ti-browser-x icon alert-icon"></i></div>
+                        <div><h4 class="alert-title">This browser cannot open a folder</h4>
+                          <div class="text-secondary">Please open this page in <b>Google Chrome</b> or <b>Microsoft Edge</b> on a computer. Your register is kept as CSV files in a folder on your computer, and only those browsers can save to it.</div></div></div>
+                    </div>
+                    <div class="empty" id="startEmpty">
+                      <div class="empty-icon"><i class="ti ti-folder icon text-primary"></i></div>
+                      <p class="empty-title" id="startTitle">Choose the folder where your register is kept</p>
+                      <p class="empty-subtitle text-secondary" id="startText"></p>
+                      <div class="empty-action w-100">
+                        <div class="mb-3" id="resumeGroup" hidden>
+                          <button type="button" class="btn btn-primary btn-lg w-100" id="resumeBtn"></button>
+                          <div class="text-secondary small mt-2">If the browser asks, choose <b>Allow</b> (or "Allow on every visit").</div>
+                        </div>
+                        <button type="button" class="btn btn-primary btn-lg" id="openBtn"><i class="ti ti-folder-open icon"></i>Open folder</button>
+                      </div>
+                    </div>
+                    <div class="alert alert-danger mt-3 mb-0" id="startError" role="alert" hidden></div>
+                  </div>
+                </div>
+                <div class="card mt-3">
+                  <div class="card-body">
+                    <h3 class="card-title">How it works</h3>
+                    <ol class="mb-0">
+                      <li>Pick one folder on your computer for the register, for example <b>Documents\Mill data</b>. If you already have month files (2026-12.csv …), pick the folder they are in.</li>
+                      <li>Each month is saved as its own CSV file in that folder. The files open in Excel.</li>
+                      <li>Before every change, a copy of the month goes into the <b>backups</b> folder. The newest 30 are kept.</li>
+                      <li>Every change is written in <b>log.csv</b>, so any change can be found and put back from Settings.</li>
+                      <li>Nothing goes on the internet. Your data stays on your computer.</li>
+                    </ol>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="page-entries" data-page-pane="entries" hidden></div>
+          <div id="page-history" data-page-pane="history" hidden></div>
+          <div id="page-settings" data-page-pane="settings" hidden></div>
+        </div>
+      </div>
+
+      <footer class="footer footer-transparent d-print-none">
+        <div class="container-xl">
+          <div class="row text-center align-items-center">
+            <div class="col-lg-auto text-secondary"><i class="ti ti-shield-lock icon"></i> Your data stays on this computer.
+              <kbd>Enter</kbd> moves to the next field.</div>
+            <div class="col-lg-auto ms-lg-auto text-secondary"><span id="offlineState"></span> Version <span id="appVersion"></span></div>
+          </div>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <!-- A day's entries (or the old hidden entries) -->
+  <div class="offcanvas offcanvas-bottom h-auto" tabindex="-1" id="dayDrawer" aria-labelledby="dayDrawerTitle">
+    <div class="offcanvas-header">
+      <h2 class="offcanvas-title" id="dayDrawerTitle"></h2>
+      <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+    </div>
+    <div class="offcanvas-body pt-0">
+      <div class="container-xl" id="dayDrawerBody" data-testid="day-drawer"></div>
+    </div>
+  </div>
+
+  <!-- Confirm a change, a delete or a restore -->
+  <div class="modal modal-blur fade" id="confirmModal" tabindex="-1" aria-labelledby="confirmTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" role="document">
+      <div class="modal-content">
+        <div class="modal-status" id="confirmStatus"></div>
+        <div class="modal-body py-4">
+          <h3 id="confirmTitle"></h3>
+          <div class="text-secondary" id="confirmBody"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-link link-secondary" data-bs-dismiss="modal" id="confirmCancel"></button>
+          <button type="button" class="btn ms-auto" id="confirmOk"></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Messages: Saved, Not saved (Try again), Undone, ... -->
+  <div class="toast-container position-fixed bottom-0 end-0 p-3" id="toasts"></div>
+
+  <!-- Update prompt (shown when a new version has downloaded and is waiting) -->
+  <div class="toast-container position-fixed bottom-0 start-0 p-3">
+    <div class="toast" id="updateToast" role="status" aria-live="polite">
+      <div class="toast-header">
+        <i class="ti ti-refresh icon text-primary me-2"></i><strong class="me-auto">Update available</strong>
+        <button type="button" class="btn-close" id="updateLater" aria-label="Later"></button>
+      </div>
+      <div class="toast-body">
+        <p id="updateText"></p>
+        <button type="button" class="btn btn-primary btn-sm" id="updateReload" data-testid="update-reload"><i class="ti ti-reload icon"></i>Reload</button>
+        <button type="button" class="btn btn-sm" id="updateLater2">Later</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

@@ -7,3 +7,7 @@ out/
 *.csv
 !samples/*.csv
 backups/
+
+# Made-up v1 data folder for the tests (written by the v1 code, placeholder names only).
+!test/fixtures/**/*.csv
+!test/fixtures/v1-folder/backups/

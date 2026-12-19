@@ -7,12 +7,15 @@ sell or throw away.
 **Open it:** [softeklabsrpr.github.io/mill-management-software](https://softeklabsrpr.github.io/mill-management-software/)
 in **Google Chrome** or **Microsoft Edge** on a Windows computer.
 
-Status: **v1.0.0**. A static web app (React, [Mantine](https://mantine.dev) UI kit,
-[AG Grid Community](https://www.ag-grid.com) for the tables, built with Vite), hosted free on
-GitHub Pages. Your data never leaves your computer: it is kept as CSV files in a folder you pick.
-Works offline after the first visit. One colour scheme (indigo for actions and selection, gray for
-the rest): see [docs/design/colors.md](docs/design/colors.md). Earlier versions (v0.x) were a
-Windows desktop app (Electron); v1.0.0 reads their CSV files as they are (D-046).
+Status: **v2.0.0**. A static web app with no build step: [Tabler](https://tabler.io) (Bootstrap-based UI kit)
+and Tabler Icons for the screens, [AG Grid Community](https://www.ag-grid.com) (default Quartz theme) for the
+tables, [PapaParse](https://www.papaparse.com) for the CSV files, and plain JavaScript modules. All of them are
+vendored under `vendor/` with their licences and load from the site itself. Hosted free on GitHub Pages. Your
+data never leaves your computer: it is kept as CSV files in a folder you pick. Works offline after the first
+visit. One calm colour scheme (Tabler's blue for actions and selection, grays for the rest, green / red only
+for success / errors), light or dark (the moon button). v2.0.0 rebuilt the screens on the stack of the
+account app (D-049); every rule, file and behaviour of v1.0.0 is the same, and v1 data folders open as they
+are. Earlier versions (v0.x) were a Windows desktop app (Electron); their CSV files also read as they are (D-046).
 
 ## First use
 
@@ -28,15 +31,15 @@ is shown next to the name at the top.
 
 ## Screens
 
-Top navigation: **Entries** (opens first), **History**, **Settings**.
+Top bar: the name and version, then the page tabs **Entries** (opens first), **History**, **Settings**
+(horizontal tabs), and on the right the data folder, **Undo** and the dark / light switch.
 
 - **Entries**
   - **Today** cards: wheat bought (bags, kg, ₹), wheat processed (bags, kg), products made (total
     kg and per product), wastage kg and yield %, empty bags in hand, wheat stock in hand
     (bags, kg = all wheat bought − all wheat processed).
-  - Three big entry tabs, stacked on the left of the form (D-042): **Wheat bought** |
-    **Production** | **Empty bags**, each with an icon; the open one has a soft indigo shade and
-    an indigo edge. On a narrow window they go across the top. Each has its own small form with
+  - The entry card, with three tabs across its top (D-049, replaces the vertical tabs of D-042):
+    **Wheat bought** | **Production** | **Empty bags**, each with an icon. Each has its own small form with
     today's date filled in (you can change it). **Enter** moves to the next field, then to
     Save. On save: a green "Saved" message (if it fails, for example the file is open in Excel, the entry
     stays in the form and a red message offers **Try again**), the form clears, the table updates. Mistakes are
@@ -52,7 +55,7 @@ Top navigation: **Entries** (opens first), **History**, **Settings**.
   apply, but the entry's own bags are counted back in: editing a sale of 10 bags when 5 are in
   hand allows up to 15. Old product-sold and v0.1 rows have no Edit, only Delete.
 - **History**: pick a month, see its summary cards (stock and bags in hand as at the month's end)
-  and its table, the same as on Entries (views, date picker, drawer, Edit and Delete). Edit
+  and its table, the same as on Entries (views, dates, drawer, Edit and Delete). Edit
   opens the entry on the Entries page.
 - **Settings**: the data folder and **Change folder**, the **Backups** list with **Restore**, and the
   **Change log** with **Put back**.
@@ -64,9 +67,9 @@ Above the table, the only filters:
 
 - **Entry type**: **By day** (opens first) | **Wheat bought** | **Production** | **Empty bags**.
   This switch replaced the old entry-type dropdown.
-- **Date**: one day (click it twice) or a range (click the first and the last day); the ×
-  clears it. The date stays when you change the entry type.
-- **Clear filters** clears the date. "Showing 3 of 31 days" (or "… entries") says how many rows
+- **Date** and **To (optional)**: pick only Date for one day, or both for a range. The dates stay
+  when you change the entry type. **Clear filters** clears them.
+- "Showing 3 of 31 days" (or "… entries") says how many rows
   are shown.
 
 There are no filter boxes or menus under the column names; click a column name to sort. Numbers
@@ -76,7 +79,7 @@ in every column. The bold last row is the **Total** of the rows shown.
 - **By day**: one row per date, newest first. Columns in three groups: **Wheat bought** (bags, kg,
   ₹), **Production** (wheat bags, wheat kg, Atta, Maida, Suji, Dalia, Chokar, total products,
   wastage kg), **Empty bags** (sold, ₹ from sales, discarded). Click a day (or its **View**
-  button) to open that day's entries in a side drawer: one small table each for Wheat bought,
+  button) to open that day's entries in a drawer at the bottom of the screen: one small table each for Wheat bought,
   Production and Empty bags, with **Edit** (closes the drawer and opens the form) and **Delete**
   (asks first) on every entry.
 - **Wheat bought**: one row per entry: date, bags, kg, rate ₹/kg, amount ₹, supplier, note,
@@ -89,11 +92,11 @@ in every column. The bold last row is the **Total** of the rows shown.
   are any, a note "N old entries hidden · Show" opens them in the drawer, where they can be
   deleted; a day's drawer lists that day's old entries too.
 
-The per-day sums come from `dailySummary` in `src/shared/calc.js` (tested with `node --test`).
+The per-day sums come from `dailySummary` in `js/calc.js` (tested with `node --test`).
 
 ## Entry rules
 
-The rules live in `src/shared/calc.js` (`buildEntry`), so they are tested, and the store checks
+The rules live in `js/calc.js` (`buildEntry`), so they are tested, and the store checks
 them again when it saves.
 
 1. **Wheat bought** (`WHEAT_IN`): bags a whole number above 0; weight kg above 0. Price: choose
@@ -191,41 +194,42 @@ files are never committed: `.gitignore` ignores every `*.csv` outside `samples/`
 Needs Node.js 20+.
 
 ```
-npm install
-npm run dev          # Vite dev server on 127.0.0.1 (service worker off)
-npm test             # rules + CSV + store tests (node --test), then the screen render check (Vitest + jsdom)
-npm run build        # the static site into dist/ (with sw.js)
-npm run e2e          # build, then drive dist/ in headless Chromium (CHROME=/path/to/chrome)
+npm install          # only for the tests (playwright-core); the app itself needs nothing installed
+npm run serve        # the app on http://127.0.0.1:8080/mill-management-software/ (this computer only)
+npm test             # rules + CSV + store + site checks (node --test)
+npm run e2e          # the app in headless Chromium (CHROME=/path/to/chrome; V1_DIST=<v1 build> adds the v1 -> v2 update test)
+npm run precache     # after adding or removing app files: the offline file list (npm test checks it)
 npm run samples      # regenerate samples/2026-11.csv
-npm run deploy       # build and publish to GitHub Pages (gh-pages branch)
 ```
 
-- GitHub Pages serves the `gh-pages` branch (root). `npm run deploy` builds `dist/` (Vite `base`
-  `/mill-management-software/`), adds `.nojekyll`, and pushes it as one new commit on `gh-pages`
-  (no force push; your working tree is not touched). A GitHub Actions version is kept in
-  `docs/ci/pages.yml.example` with how to turn it on.
-- To release: bump `version` in `package.json` (shown in the app and used for the service worker
-  cache), run `npm test`, commit and push `main`, then `npm run deploy`. Open pages see
-  **Update available**.
-- No CDN, no web fonts, no remote content: everything is bundled. The Content Security Policy
-  allows only the site's own files (inline styles are allowed: Mantine and AG Grid inject theme CSS).
-- Libraries (all MIT): React, Mantine, AG Grid Community, PapaParse, dayjs, Tabler icons.
-  Dev only: Vite, Vitest, Testing Library (MIT), playwright-core (Apache-2.0), jsdom (MIT).
-- The render check (`test/ui/render.test.jsx`) renders the app in jsdom with a fake `window.api`.
-  The e2e test (`test/e2e/app.e2e.mjs`) simulates the folder picker with the browser's private
-  storage: open folder, add, edit with the before → after box, undo, restore a backup, the change
-  log, reload and Continue, delete and undo, offline, and the update prompt.
+- There is no build step: the files in the repo are the site. GitHub Pages serves the `main` branch, root
+  folder (`.nojekyll` serves the files as they are). `npm run deploy` and the `gh-pages` branch of v1 are
+  no longer used (D-049).
+- To release: bump the version in `js/version.js` and `package.json` (it names the service worker's
+  cache), run `npm test` and `npm run e2e`, commit and push `main`. Open pages see **Update available**.
+  The service worker is at the same address as v1's, so pages still on v1.0.0 are offered the new version too.
+- No CDN, no web fonts from elsewhere, no remote content. The Content Security Policy allows only the
+  site's own files (inline styles are allowed only because AG Grid injects its theme CSS).
+- No custom CSS: only Tabler classes and AG Grid's default theme (`test/site.test.js` checks it).
+- Libraries (all MIT, in `vendor/`, see `vendor/README.md`): Tabler 1.8.2, Tabler Icons 3.58.0, AG Grid
+  Community 37.0.0, PapaParse 5.7.1. Dev only: playwright-core (Apache-2.0).
+- The browser tests (`test/e2e/`) simulate the folder picker with the browser's private storage: open
+  folder, add, edit with the before → after box, undo, restore a backup, the change log and Put back,
+  reload and Continue, delete and undo, a file locked by Excel and Try again, a v1 data folder, offline,
+  the update prompt, and the screen checks ported from v1's render tests.
 
 | Path | Purpose |
 |---|---|
-| `src/renderer/fs-api.js` | `window.api`: picking and remembering the folder (IndexedDB), permission, error messages |
-| `src/renderer/store.mjs` | Month CSVs, safe writes, backups, undo, restore, change log (works on any folder handle) |
-| `src/renderer/pwa.jsx`, `sw-template.js` | Service worker registration, the update prompt, the offline cache |
-| `src/shared/calc.js` | All entry rules and sums, pure JS |
-| `src/shared/csv.js` | Month CSV text ↔ rows (PapaParse) |
-| `src/shared/sample-data.js` | Sample entries for `samples/` |
-| `src/renderer/` | The React screens (`main.jsx`, `App.jsx`, `theme.js`, `pages/`, `components/`) |
-| `vite.config.mjs` | Vite build, sw.js generation, Vitest setup |
-| `test/` | `node --test` tests, `test/ui/` render check, `test/e2e/` browser tests |
+| `index.html` | The page: top bar, start screen, the day drawer, the confirm box, messages, update prompt |
+| `js/app.js` | Pages (Entries, History, Settings), start screen, Undo, delete, restore |
+| `js/forms.js`, `js/grid.js`, `js/cards.js` | The entry card and forms, the table and day drawer, the summary cards |
+| `js/calc.js` | All entry rules and sums, pure JS |
+| `js/csv.js`, `js/papa.js` | Month CSV text ↔ rows (PapaParse) |
+| `js/store.js` | Month CSVs, safe writes, backups, undo, restore, change log (works on any folder handle) |
+| `js/api.js` | Picking and remembering the folder (IndexedDB), permission, plain error messages |
+| `js/pwa.js`, `sw.js`, `precache.js` | The update prompt, the offline cache and its file list |
+| `js/version.js` | The version |
+| `vendor/` | Tabler, Tabler Icons, AG Grid, PapaParse, with licences |
+| `test/` | `node --test` tests, `test/e2e/` browser tests, `test/fixtures/v1-folder/` a made-up folder written by v1 |
 | `samples/` | Made-up sample month CSV |
 | `docs/` | Requirements, decision log, design notes |

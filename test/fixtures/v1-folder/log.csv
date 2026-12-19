@@ -1,0 +1,4 @@
+﻿time,action,month,entry_date,entry_id,type,what,before,after,backup
+2026-11-30T18:02:00.000Z,add,2026-11,2026-11-30,be83ec6e-ce93-4c0f-9acd-87db3ccc7a57,Wheat bought,Entry added,,Bags 6; Kg 300; Rate ₹/kg 26; Amount ₹ 7800; Supplier / buyer Supplier B,2026-11_2026-11-30_180200_add.csv
+2026-11-30T18:04:00.000Z,edit,2026-11,2026-11-30,be83ec6e-ce93-4c0f-9acd-87db3ccc7a57,Wheat bought,Bags: 6 → 7; Kg: 300 → 350; Amount ₹: 7800 → 9100,Bags 6; Kg 300; Rate ₹/kg 26; Amount ₹ 7800; Supplier / buyer Supplier B,Bags 7; Kg 350; Rate ₹/kg 26; Amount ₹ 9100; Supplier / buyer Supplier B,2026-11_2026-11-30_180400_edit.csv
+2026-11-30T18:06:00.000Z,add,2026-11,2026-11-30,ad9a81f4-1d5e-44aa-a676-97773388497e,Production,Entry added,,Bags 5; Kg 250; Atta kg 200; Chokar kg 30,2026-11_2026-11-30_180600_add.csv
