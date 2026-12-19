@@ -14,6 +14,7 @@ self.PRECACHE = [
   "js/papa.js",
   "js/pwa.js",
   "js/store.js",
+  "js/theme.js",
   "js/ui.js",
   "js/version.js",
   "manifest.webmanifest",

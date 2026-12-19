@@ -45,13 +45,13 @@ const wrap = (fn, keep) => async (...a) => {
 
 export const api = {
   // 'unsupported' | 'none' (never opened a folder) | 'prompt' (one click to continue) | 'ready'
+  // A remembered folder is never opened by itself, even when the browser still has permission
+  // ("Allow on every visit"): every visit starts on the start screen and Continue opens it.
   async status() {
     if (!('showDirectoryPicker' in window)) return { state: 'unsupported' };
     if (store) return { state: 'ready', name: store.dir.name };
     const h = await recall();
-    if (!h) return { state: 'none' };
-    if ((await h.queryPermission(RW)) === 'granted') { store = createStore(h); return { state: 'ready', name: h.name }; }
-    return { state: 'prompt', name: h.name };
+    return h ? { state: 'prompt', name: h.name } : { state: 'none' };
   },
   // Needs a click (the browser asks "Let this site edit files?").
   async resume() {

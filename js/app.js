@@ -16,10 +16,11 @@ const state = { rows: [], months: [], dataDir: '', undo: null, page: 'entries', 
 let entryCard, recentGrid, historyGrid;
 
 // ---------- theme: Tabler's data-bs-theme and AG Grid's own data-ag-theme-mode switch together ----------
-function setTheme(mode) {
+// Light unless the user picked dark (saved in localStorage); the OS preference is ignored. js/theme.js sets it before first paint.
+function setTheme(mode, save) {
   document.documentElement.setAttribute('data-bs-theme', mode);
   document.body.dataset.agThemeMode = mode;
-  localStorage.setItem('mill.theme', mode);
+  if (save) localStorage.setItem('mill.theme', mode);
   $('themeBtn').replaceChildren(icon(mode === 'dark' ? 'sun' : 'moon'));
 }
 
@@ -34,12 +35,11 @@ async function showStart(status) {
   $('startEmpty').hidden = unsupported;
   const prompt = status.state === 'prompt';
   $('resumeGroup').hidden = !prompt;
-  $('startTitle').textContent = prompt ? `Your register is in the folder "${status.name}"` : 'Choose the folder where your register is kept';
   $('startText').textContent = prompt
-    ? 'Press Continue to open it again.'
+    ? `Last time you used the folder "${status.name}". Press Continue to open it again.`
     : 'Pick an empty folder to start a new register (for example Documents\\Mill data), or the folder that already has your month files (2026-12.csv …). You do this only once; next time it opens with one click.';
   $('openBtn').className = 'btn ' + (prompt ? '' : 'btn-primary btn-lg');
-  $('openBtn').replaceChildren(icon('folder-open'), prompt ? 'Open a different folder' : 'Open folder');
+  $('openBtn').replaceChildren(icon('folder-open'), prompt ? 'Choose a different folder' : 'Choose data folder');
   if (prompt) $('resumeBtn').replaceChildren(icon('player-play'), `Continue with ${status.name}`);
 }
 async function startAction(fn) {
@@ -254,8 +254,10 @@ async function boot() {
 }
 
 function init() {
-  setTheme(localStorage.getItem('mill.theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
-  $('themeBtn').addEventListener('click', () => setTheme(document.documentElement.getAttribute('data-bs-theme') === 'dark' ? 'light' : 'dark'));
+  setTheme(localStorage.getItem('mill.theme') === 'dark' ? 'dark' : 'light');
+  $('themeBtn').addEventListener('click', () => setTheme(document.documentElement.getAttribute('data-bs-theme') === 'dark' ? 'light' : 'dark', true));
+  // The brand goes to the home page (Entries) without leaving the page; on the start screen it stays there.
+  $('brandLink').addEventListener('click', (e) => { e.preventDefault(); if ($('start').hidden) go('entries'); });
   $('undoBtn').addEventListener('click', undo);
   $('openBtn').addEventListener('click', () => startAction(api.openFolder));
   $('resumeBtn').addEventListener('click', () => startAction(api.resume));

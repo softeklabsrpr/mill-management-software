@@ -171,7 +171,7 @@ test('works offline after the first visit, and offers Update available when a ne
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   await ctx.setOffline(true);
   await page.reload();
-  await page.getByRole('button', { name: 'Open folder' }).waitFor();
+  await page.getByRole('button', { name: 'Choose data folder' }).waitFor();
   assert.match(await page.locator('#appVersion').textContent(), /^v2\./);
   assert.ok(await page.evaluate(() => getComputedStyle(document.querySelector('.navbar')).display !== 'inline'), 'Tabler CSS loaded offline');
   // The app also works offline.
@@ -206,10 +206,10 @@ test('a page on v1.0.0 is offered v2 and moves to it; the remembered folder stil
   v1.use(v2); // v2 is deployed at the same address
   await page.reload();
   await page.getByText('Update available').waitFor({ timeout: 15000 });
-  assert.match(await page.locator('body').textContent(), /v1\.0\.0 → v2\.0\.0/);
+  assert.match(await page.locator('body').textContent(), /v1\.0\.0 → v2\.0\.1/);
   await page.getByTestId('update-reload').click();
-  await page.locator('#appVersion', { hasText: 'v2.0.0' }).waitFor({ timeout: 15000 });
-  assert.deepEqual(await page.evaluate(() => caches.keys()), ['mill-v2.0.0']);
+  await page.locator('#appVersion', { hasText: 'v2.0.1' }).waitFor({ timeout: 15000 });
+  assert.deepEqual(await page.evaluate(() => caches.keys()), ['mill-v2.0.1']);
   await page.getByRole('button', { name: 'Continue with Mill data' }).click();
   await page.getByRole('form', { name: 'Wheat bought' }).waitFor();
   await shot(page, 'after-update.png');

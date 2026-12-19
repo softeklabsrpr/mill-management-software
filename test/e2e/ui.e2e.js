@@ -270,7 +270,7 @@ test('old entries: the note opens them, and they can be deleted', { skip: LIVE }
 
 test('History, Settings, the start screen and helpful empty states', { skip: LIVE }, async () => {
   const { ctx, page } = await open(browser, site.url, {});
-  await page.getByText('Choose the folder where your register is kept').waitFor();
+  await page.getByRole('heading', { name: 'Mill Management Software' }).waitFor();
   await openFolder(page);
   await page.getByRole('tab', { name: 'History' }).click();
   await page.getByText('Nothing saved yet').waitFor();
@@ -280,7 +280,7 @@ test('History, Settings, the start screen and helpful empty states', { skip: LIV
   assert.equal(await text(page, 'data-dir'), 'Mill data');
   await page.reload();
   await page.getByRole('button', { name: 'Continue with Mill data' }).waitFor();
-  await page.getByRole('button', { name: 'Open a different folder' }).waitFor();
+  await page.getByRole('button', { name: 'Choose a different folder' }).waitFor();
   assert.deepEqual(page.errors, []);
   await ctx.close();
 });

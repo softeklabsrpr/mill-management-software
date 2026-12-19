@@ -7,24 +7,25 @@ sell or throw away.
 **Open it:** [softeklabsrpr.github.io/mill-management-software](https://softeklabsrpr.github.io/mill-management-software/)
 in **Google Chrome** or **Microsoft Edge** on a Windows computer.
 
-Status: **v2.0.0**. A static web app with no build step: [Tabler](https://tabler.io) (Bootstrap-based UI kit)
+Status: **v2.0.1**. A static web app with no build step: [Tabler](https://tabler.io) (Bootstrap-based UI kit)
 and Tabler Icons for the screens, [AG Grid Community](https://www.ag-grid.com) (default Quartz theme) for the
 tables, [PapaParse](https://www.papaparse.com) for the CSV files, and plain JavaScript modules. All of them are
 vendored under `vendor/` with their licences and load from the site itself. Hosted free on GitHub Pages. Your
 data never leaves your computer: it is kept as CSV files in a folder you pick. Works offline after the first
 visit. One calm colour scheme (Tabler's blue for actions and selection, grays for the rest, green / red only
-for success / errors), light or dark (the moon button). v2.0.0 rebuilt the screens on the stack of the
+for success / errors), light by default, or dark with the moon button (the choice is remembered; the computer's dark setting is not followed). v2.0.0 rebuilt the screens on the stack of the
 account app (D-049); every rule, file and behaviour of v1.0.0 is the same, and v1 data folders open as they
 are. Earlier versions (v0.x) were a Windows desktop app (Electron); their CSV files also read as they are (D-046).
 
 ## First use
 
 1. Open the link above in Chrome or Edge.
-2. Press **Open folder** and pick a folder for the register: an empty one to start (for example
+2. The app opens on a start screen until a folder is open. Press **Choose data folder** and pick a folder for the register: an empty one to start (for example
    `Documents\Mill data`), or the folder that already has your month files (`2026-12.csv` …,
    from the desktop app: `Documents\AATA Factory\data`). Choose **Edit files** / **Allow** when
    the browser asks.
-3. Next time, press **Continue with <folder>** (one click; the browser may ask Allow again).
+3. Next time, press **Continue with <folder>** (one click; the browser may ask Allow again). The app
+   never opens a folder by itself. **Settings > Change folder** switches to another one.
 
 When a new version is published, a box says **Update available** with **Reload**. The version
 is shown next to the name at the top.
@@ -216,11 +217,13 @@ npm run samples      # regenerate samples/2026-11.csv
 - The browser tests (`test/e2e/`) simulate the folder picker with the browser's private storage: open
   folder, add, edit with the before → after box, undo, restore a backup, the change log and Put back,
   reload and Continue, delete and undo, a file locked by Excel and Try again, a v1 data folder, offline,
-  the update prompt, and the screen checks ported from v1's render tests.
+  the update prompt, the start screen (also when the browser kept the permission), the brand link, the
+  light-by-default theme, and the screen checks ported from v1's render tests.
 
 | Path | Purpose |
 |---|---|
 | `index.html` | The page: top bar, start screen, the day drawer, the confirm box, messages, update prompt |
+| `js/theme.js` | Sets light or the saved dark theme before the page is drawn |
 | `js/app.js` | Pages (Entries, History, Settings), start screen, Undo, delete, restore |
 | `js/forms.js`, `js/grid.js`, `js/cards.js` | The entry card and forms, the table and day drawer, the summary cards |
 | `js/calc.js` | All entry rules and sums, pure JS |

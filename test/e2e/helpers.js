@@ -63,9 +63,10 @@ export const launch = () => chromium.launch({ executablePath: process.env.CHROME
  * A new browser context on `url` with a simulated folder holding `files` ({ 'name.csv': text, 'backups/x.csv': text }).
  * fail(name) -> true makes writes to that file fail as if it were open in Excel (window.__lock).
  */
-export async function open(browser, url, files = { '2026-11.csv': SAMPLE }, { viewport = { width: 1440, height: 1000 } } = {}) {
-  const ctx = await browser.newContext({ viewport });
-  await ctx.addInitScript((files) => {
+// alwaysGranted: the browser keeps the permission between visits ("Allow on every visit" in Chrome / Edge).
+export async function open(browser, url, files = { '2026-11.csv': SAMPLE }, { viewport = { width: 1440, height: 1000 }, colorScheme = 'light', alwaysGranted = false } = {}) {
+  const ctx = await browser.newContext({ viewport, colorScheme });
+  await ctx.addInitScript(({ files, alwaysGranted }) => {
     const folder = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('Mill data', { create: true });
     window.showDirectoryPicker = async () => {
       if (!localStorage.getItem('e2e.seeded')) {
@@ -83,7 +84,7 @@ export async function open(browser, url, files = { '2026-11.csv': SAMPLE }, { vi
     };
     // As on a real visit: permission must be asked again after a reload (one click: Continue).
     let granted = false;
-    FileSystemHandle.prototype.queryPermission = async function () { return granted || !localStorage.getItem('e2e.seeded') ? 'granted' : 'prompt'; };
+    FileSystemHandle.prototype.queryPermission = async function () { return alwaysGranted || granted || !localStorage.getItem('e2e.seeded') ? 'granted' : 'prompt'; };
     FileSystemHandle.prototype.requestPermission = async function () { granted = true; return 'granted'; };
     // window.__lock = 'name.csv' makes writing that file fail, as when Excel has it open.
     const create = FileSystemFileHandle.prototype.createWritable;
@@ -104,7 +105,7 @@ export async function open(browser, url, files = { '2026-11.csv': SAMPLE }, { vi
       for await (const e of dir.values()) names.push(e.name);
       return names.sort();
     };
-  }, files);
+  }, { files, alwaysGranted });
   const page = await ctx.newPage();
   page.errors = [];
   page.on('pageerror', (e) => page.errors.push(e.message));
@@ -121,7 +122,7 @@ export const clearToasts = (page) => page.evaluate(() => document.getElementById
 export const toastIs = (page, title) => page.locator('#toasts .toast strong', { hasText: new RegExp(`^${title}$`) }).first().waitFor();
 
 export async function openFolder(page) {
-  await page.getByRole('button', { name: 'Open folder' }).click();
+  await page.getByRole('button', { name: 'Choose data folder' }).click();
   await page.getByRole('form', { name: 'Wheat bought' }).waitFor();
 }
 
