@@ -14,6 +14,7 @@ self.PRECACHE = [
   "js/grid.js",
   "js/papa.js",
   "js/pwa.js",
+  "js/sample.js",
   "js/store.js",
   "js/theme.js",
   "js/ui.js",

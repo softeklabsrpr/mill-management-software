@@ -21,8 +21,8 @@ export const TODAY = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDat
 export const MONTH = TODAY.slice(0, 7);
 export const SAMPLE = readFileSync(join(repo, 'samples/2026-11.csv'), 'utf8');
 
-const SITE = ['index.html', 'manifest.webmanifest', 'sw.js', 'precache.js', 'js', 'icons', 'vendor'];
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
+const SITE = ['index.html', 'manifest.webmanifest', 'sw.js', 'precache.js', 'js', 'icons', 'vendor', 'samples'];
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.json': 'application/json', '.zip': 'application/zip' };
 
 // The files of a v1-made data folder (test/fixtures/v1-folder), as { 'path/name': text }.
 export function folderFiles(dir) {

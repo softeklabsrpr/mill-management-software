@@ -2,6 +2,7 @@
 // IndexedDB, so the next visit resumes with one click. Same database and key as v1, so a folder
 // remembered by v1 still gets "Continue". The screens talk to the disk only through `api`.
 import { copyMonths, createStore } from './store.js';
+import { SAMPLE_URL, writeSample } from './sample.js';
 
 const DB = 'mill-management-software';
 const STORE = 'handles';
@@ -25,6 +26,7 @@ const recall = () => idb('readonly', (s) => s.get('folder')).catch(() => undefin
 
 const RW = { mode: 'readwrite' };
 let store = null;
+let sample = false; // the open folder is the made-up sample in browser storage
 
 // File errors get a plain message; rule errors (no DOMException name) pass through as they are.
 function friendly(err, keep = '') {
@@ -48,8 +50,8 @@ export const api = {
   // A remembered folder is never opened by itself, even when the browser still has permission
   // ("Allow on every visit"): every visit starts on the start screen and Continue opens it.
   async status() {
-    if (!('showDirectoryPicker' in window)) return { state: 'unsupported' };
     if (store) return { state: 'ready', name: store.dir.name };
+    if (!('showDirectoryPicker' in window)) return { state: 'unsupported' };
     const h = await recall();
     return h ? { state: 'prompt', name: h.name } : { state: 'none' };
   },
@@ -59,6 +61,7 @@ export const api = {
     if (!h) return { ok: false, error: 'No folder remembered. Open one.' };
     if ((await h.requestPermission(RW)) !== 'granted') return { ok: false, error: 'Permission was not given. Press Continue again and choose "Allow".' };
     store = createStore(h);
+    sample = false;
     return { ok: true, name: h.name };
   },
   // First visit, or Settings > Change folder. Month files already open are copied into the new
@@ -75,15 +78,31 @@ export const api = {
       return { ok: false, error: 'Permission was not given to edit files in that folder.' };
     }
     try {
-      const old = store && store.dir;
+      const old = store && !sample && store.dir; // sample data is never copied into a real folder
       const copied = old && !(await old.isSameEntry(h)) ? await copyMonths(old, h) : 0;
       store = createStore(h);
+      sample = false;
       await remember(h);
       return { ok: true, dataDir: h.name, copied };
     } catch (err) {
       return { ok: false, error: 'Could not use that folder: ' + friendly(err) };
     }
   },
+  // "Try with sample data": a fresh copy of the made-up sample folder in this browser's private storage
+  // (OPFS). Not remembered, so the next visit starts on the start screen as usual.
+  async openSample() {
+    try {
+      const res = await fetch(SAMPLE_URL, { cache: 'no-cache' });
+      if (!res.ok) throw new Error(`could not download it (${res.status})`);
+      const dir = await writeSample(await navigator.storage.getDirectory(), await res.json());
+      store = createStore(dir);
+      sample = true;
+      return { ok: true, name: dir.name };
+    } catch (err) {
+      return { ok: false, error: 'Could not open the sample data: ' + (err && err.message ? err.message : err) };
+    }
+  },
+  get isSample() { return sample; },
   async load() {
     if (!store) return { dataDir: '', months: [], rows: [] };
     try {

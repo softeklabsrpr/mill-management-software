@@ -87,7 +87,7 @@ test('open folder, add, edit (before -> after confirm), undo, restore a backup, 
   await page.getByRole('button', { name: 'Continue with Mill data' }).click();
   await page.getByTestId('change-log').waitFor();
   await page.getByRole('tab', { name: 'History' }).click();
-  await page.getByText('Month summary').waitFor();
+  await page.locator('#monthSelect').waitFor();
   assert.ok((await page.locator('#monthSelect').textContent()).includes('2026-11'));
   assert.deepEqual(page.errors, []);
   await ctx.close();
@@ -135,11 +135,11 @@ test('a v1 data folder (month files, log.csv, backups) opens cleanly', async () 
   const { ctx, page } = await open(browser, URL_, folderFiles(join(repo, 'test/fixtures/v1-folder')));
   await openFolder(page);
   await page.getByRole('tab', { name: 'History' }).click();
-  await page.getByText('Month summary').waitFor();
+  await page.locator('#monthSelect').waitFor();
   assert.equal(await page.locator('#monthSelect').inputValue(), '2026-11');
   const v1 = readFileSync(join(repo, 'test/fixtures/v1-folder/2026-11.csv'), 'utf8');
   const v1Rows = v1.trim().split('\r\n').length - 1;
-  assert.match(await page.locator('#page-history').textContent(), new RegExp(`${v1Rows} entries`));
+  assert.match(await page.locator('#pageActions').textContent(), new RegExp(`${v1Rows} entries`));
   // The 30 Nov wheat entry v1 edited from 6 to 7 bags.
   await page.getByRole('button', { name: 'View 2026-11-30' }).click();
   assert.match(await page.getByTestId('day-wheat').textContent(), /Supplier B/);

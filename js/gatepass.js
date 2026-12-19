@@ -170,11 +170,12 @@ export function createGatePassPage(ctx) {
   }
 
   // Clear the form (keepDate: after a save the same date stays) or, with a pass, prefill it for editing.
+  let suggested = ''; // the number this form filled in itself
   function load(pass, keepDate = false) {
     const date = (keepDate && fields.date.input.value) || today();
     editing = pass || null;
     showErrors = false;
-    const v = pass ? Calc.passInput(pass) : { date, pass_no: String(Calc.nextPassNo(ctx.rows())), items: [{}] };
+    const v = pass ? Calc.passInput(pass) : { date, pass_no: (suggested = String(Calc.nextPassNo(ctx.rows()))), items: [{}] };
     for (const [n, f] of Object.entries(fields)) f.input.value = v[n] ?? '';
     lines = []; itemsBody.replaceChildren();
     (v.items.length ? v.items : [{}]).forEach((it) => addLine(it));
@@ -282,9 +283,10 @@ export function createGatePassPage(ctx) {
     const rows = ctx.rows();
     for (const l of LISTS) lists[l].replaceChildren(...suggestions(rows, l).map((v) => h('option', { value: v })));
     if (!editing && !saving) {
-      // Keep what is being typed; only move the suggested number on if it is taken now.
-      const taken = rows.some((r) => r.type === 'GATE_PASS' && r.pass_no === fields.pass_no.input.value);
-      if (!fields.pass_no.input.value || taken) fields.pass_no.input.value = String(Calc.nextPassNo(rows));
+      // Keep a number the user typed; move the suggested one on when the data changed (a folder opened) or it is taken now.
+      const v = fields.pass_no.input.value;
+      const taken = rows.some((r) => r.type === 'GATE_PASS' && r.pass_no === v);
+      if (!v || taken || v === suggested) fields.pass_no.input.value = suggested = String(Calc.nextPassNo(rows));
     }
     render();
     renderList();

@@ -7,7 +7,7 @@ left to sell or throw away, gate passes for goods leaving the mill (printed as a
 **Open it:** [softeklabsrpr.github.io/mill-management-software](https://softeklabsrpr.github.io/mill-management-software/)
 in **Google Chrome** or **Microsoft Edge** on a Windows computer.
 
-Status: **v2.1.0** (gate passes, product stock, Maida 2nd / Chokar fine, product shares: D-050 to D-052). A static web app with no build step: [Tabler](https://tabler.io) (Bootstrap-based UI kit)
+Status: **v2.1.1** (compact summary cards, "Try with sample data" on `?sample=1`; v2.1.0: gate passes, product stock, Maida 2nd / Chokar fine, product shares: D-050 to D-052). A static web app with no build step: [Tabler](https://tabler.io) (Bootstrap-based UI kit)
 and Tabler Icons for the screens, [AG Grid Community](https://www.ag-grid.com) (default Quartz theme) for the
 tables, [PapaParse](https://www.papaparse.com) for the CSV files, and plain JavaScript modules. All of them are
 vendored under `vendor/` with their licences and load from the site itself. Hosted free on GitHub Pages. Your
@@ -227,6 +227,16 @@ you add are not kept when the app next saves that month. `samples/2026-11.csv` i
 month (placeholder names), made by `npm run samples` with the app's own entry builder. Real register
 files are never committed: `.gitignore` ignores every `*.csv` outside `samples/`.
 
+**Try with sample data (v2.1.1).** Open the app with `?sample=1` (for example
+`…/mill-management-software/?sample=1`) and the start screen shows **Try with sample data**. It copies a
+made-up mill's register (20 Oct to 19 Dec 2026: wheat bought, production of all 7 products, empty bags,
+45 gate passes, stock corrections, `log.csv` and backups) into a folder in the browser's private storage and
+opens it, so every screen works without picking a folder on the PC. Each press starts the sample again.
+It is never remembered as the data folder, and Change folder never copies it into a real folder. The same
+folder is in `samples/mill-sample-data.zip`. Both are made by `npm run sample-folder`
+(`scripts/make-sample-folder.js`) with the app's own rules, CSV writer and store. Every name and number in
+them is invented.
+
 ## For the developer
 
 Needs Node.js 20+.
@@ -238,6 +248,7 @@ npm test             # rules + CSV + store + site checks (node --test)
 npm run e2e          # the app in headless Chromium (CHROME=/path/to/chrome; V1_DIST=<v1 build> adds the v1 -> v2 update test)
 npm run precache     # after adding or removing app files: the offline file list (npm test checks it)
 npm run samples      # regenerate samples/2026-11.csv
+npm run sample-folder # regenerate samples/sample-folder.json and samples/mill-sample-data.zip (made-up data)
 ```
 
 - There is no build step: the files in the repo are the site. GitHub Pages serves the `main` branch, root

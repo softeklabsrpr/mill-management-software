@@ -46,7 +46,7 @@ test('Today cards, horizontal entry tabs, By day groups today, old SOLD rows hid
   assert.match(await text(page, 'card-processed'), /4 bags/);
   assert.match(await text(page, 'card-products'), /180 kg/);
   assert.match(await text(page, 'card-wastage'), /20 kg/);
-  assert.match(await text(page, 'card-bags'), /^Empty bags in hand4/);
+  assert.match(await text(page, 'card-bags'), /^Empty bags4 in hand/);
   assert.match(await text(page, 'card-stock'), /6 bags.*300 kg/);
   // Horizontal tabs: the pages in the top bar, the entry types across the top of the entry card.
   // v2.1.0: 4 entry tabs (Product stock added) and 4 pages (Gate pass added).

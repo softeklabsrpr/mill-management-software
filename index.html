@@ -29,10 +29,10 @@
     <header class="navbar navbar-expand d-print-none">
       <div class="container-xl">
         <a class="navbar-brand navbar-brand-autodark pe-2" href="#entries" id="brandLink"><i class="ti ti-wheat fs-1 text-primary me-2"></i>Mill Management Software</a>
-        <span class="badge bg-secondary-lt me-3" data-testid="app-version" id="headerVersion"></span>
+        <span class="badge bg-secondary-lt me-3 d-none d-xxl-inline-block" data-testid="app-version" id="headerVersion"></span>
         <ul class="navbar-nav" id="pageTabs" role="tablist" aria-label="Pages" hidden>
           <li class="nav-item" role="presentation"><a class="nav-link" href="#entries" role="tab" data-page="entries"><span class="nav-link-icon"><i class="ti ti-clipboard-list icon"></i></span><span class="nav-link-title">Entries</span></a></li>
-          <li class="nav-item" role="presentation"><a class="nav-link" href="#gatepass" role="tab" data-page="gatepass"><span class="nav-link-icon"><i class="ti ti-truck-delivery icon"></i></span><span class="nav-link-title">Gate pass</span></a></li>
+          <li class="nav-item" role="presentation"><a class="nav-link" href="#gatepass" role="tab" data-page="gatepass"><span class="nav-link-icon"><i class="ti ti-truck-delivery icon"></i></span><span class="nav-link-title text-nowrap">Gate pass</span></a></li>
           <li class="nav-item" role="presentation"><a class="nav-link" href="#history" role="tab" data-page="history"><span class="nav-link-icon"><i class="ti ti-calendar-month icon"></i></span><span class="nav-link-title">History</span></a></li>
           <li class="nav-item" role="presentation"><a class="nav-link" href="#settings" role="tab" data-page="settings"><span class="nav-link-icon"><i class="ti ti-settings icon"></i></span><span class="nav-link-title">Settings</span></a></li>
         </ul>
@@ -47,8 +47,14 @@
     <div class="page-wrapper">
       <div class="page-header d-print-none" id="pageHeader" hidden>
         <div class="container-xl">
-          <div class="page-pretitle">Daily mill register</div>
-          <h2 class="page-title" id="pageTitle"></h2>
+          <div class="row g-2 align-items-center">
+            <div class="col">
+              <div class="page-pretitle">Daily mill register</div>
+              <h2 class="page-title" id="pageTitle"></h2>
+            </div>
+            <!-- The page's own controls (History: the month) -->
+            <div class="col-auto ms-auto" id="pageActions"></div>
+          </div>
         </div>
       </div>
 
@@ -63,6 +69,20 @@
           <div id="start" hidden>
             <div class="row justify-content-center py-4">
               <div class="col-12 col-md-10 col-lg-8">
+                <!-- Only on a page opened with ?sample=1 (js/sample.js) -->
+                <div class="card mb-3" id="sampleCard" hidden>
+                  <div class="card-status-top bg-warning"></div>
+                  <div class="card-body">
+                    <h3 class="card-title"><i class="ti ti-flask icon me-2 text-warning"></i>Try it with sample data</h3>
+                    <p class="text-secondary">Opens the register of a <b>made-up mill</b> (20 Oct to 19 Dec 2026), kept in this browser only. Every name, vehicle and number in it is invented.
+                      Nothing on your PC is read, and nothing you do here touches a real data folder.</p>
+                    <div class="btn-list">
+                      <button type="button" class="btn btn-warning" id="sampleBtn"><i class="ti ti-flask icon"></i>Try with sample data</button>
+                      <a class="btn" href="samples/mill-sample-data.zip" download id="sampleZip"><i class="ti ti-file-zip icon"></i>Download the sample folder (zip)</a>
+                    </div>
+                    <div class="form-hint mt-2">Each press starts the sample again from the beginning.</div>
+                  </div>
+                </div>
                 <div class="card card-md">
                   <div class="card-body">
                     <div class="alert alert-danger" id="unsupportedAlert" role="alert" hidden>

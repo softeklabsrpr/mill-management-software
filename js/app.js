@@ -11,6 +11,7 @@ import { createEntryCard } from './forms.js';
 import { createEntriesGrid } from './grid.js';
 import { createGatePassPage, printPass, slipSettings } from './gatepass.js';
 import { initPWA } from './pwa.js';
+import { sampleWanted } from './sample.js';
 
 const PAGES = { entries: 'Entries', gatepass: 'Gate pass', history: 'History', settings: 'Settings' };
 const state = { rows: [], months: [], dataDir: '', undo: null, page: 'entries', historyMonth: null };
@@ -135,11 +136,14 @@ function renderTabs() {
   }
   for (const p of document.querySelectorAll('[data-page-pane]')) p.hidden = p.dataset.pagePane !== state.page;
   $('pageTitle').textContent = state.page === 'entries' ? 'Today · ' + today() : PAGES[state.page];
+  $('pageActions').replaceChildren(...(state.page === 'history' && state.months.length ? [historyPane.controls] : []));
 }
 
 function render() {
   renderTabs();
   $('folderName').textContent = state.dataDir;
+  $('folderBadge').className = 'badge ' + (api.isSample ? 'bg-warning-lt' : 'bg-blue-lt');
+  $('folderBadge').title = api.isSample ? 'Made-up sample data, kept in this browser only' : 'Your data folder';
   $('undoBtn').disabled = !state.undo;
   $('undoBtn').title = state.undo ? `Undo: ${state.undo}` : 'Nothing to undo';
   if (state.page === 'entries') renderEntries();
@@ -173,10 +177,11 @@ function buildHistory() {
   historyGrid = createEntriesGrid({ onEdit: editEntry, onDelete: deleteEntry, onPrint: printRow });
   historyPane.select.addEventListener('change', () => { state.historyMonth = historyPane.select.value; historyGrid.reset(state.historyMonth); renderHistory(); });
   historyPane.body.append(
-    h('div', { class: 'card mb-3' }, h('div', { class: 'card-body' }, h('div', { class: 'row g-3 align-items-end' },
-      h('div', { class: 'col-sm-4 col-lg-3' }, h('label', { class: 'form-label', for: 'monthSelect' }, 'Month'), historyPane.select),
-      h('div', { class: 'col' }, historyPane.note)))),
-    h('h3', { class: 'mb-2' }, 'Month summary'), historyPane.cards, historyGrid.el);
+    historyPane.cards, historyGrid.el);
+  // The month picker sits in the page header, so the month's cards and table start higher up.
+  historyPane.controls = h('div', { class: 'd-flex align-items-center gap-2' },
+    h('div', { class: 'text-secondary small text-end' }, historyPane.note),
+    h('label', { class: 'visually-hidden', for: 'monthSelect' }, 'Month'), historyPane.select);
 }
 function renderHistory() {
   const pane = $('page-history');
@@ -240,7 +245,9 @@ async function renderSettings() {
       error && h('div', { class: 'alert alert-danger', role: 'alert' }, error),
       h('div', { class: 'mb-3' }, h('span', { class: 'badge bg-blue-lt fs-4', 'data-testid': 'data-dir' }, icon('folder', 'me-1'), state.dataDir)),
       h('button', { type: 'button', class: 'btn btn-primary', onclick: changeFolder }, icon('folder-symlink'), 'Change folder'),
-      h('div', { class: 'form-hint mt-2' }, 'Pick another folder (for example a USB drive or a OneDrive folder). Month files are copied there; files already there are never overwritten.')));
+      h('div', { class: 'form-hint mt-2' }, api.isSample
+        ? 'This is the made-up sample data, kept in this browser only. Change folder opens a real folder; the sample is not copied into it.'
+        : 'Pick another folder (for example a USB drive or a OneDrive folder). Month files are copied there; files already there are never overwritten.')));
 
   const backupsCard = cardOf('restore', 'Backups', 'Before every change, the month file is copied into the backups folder. The newest 30 are kept. Restore puts a month back as it was.',
     !backups.length ? h('div', { class: 'card-body text-secondary' }, 'No backups yet. One is made with your first entry.') : h('div', { class: 'table-responsive' },
@@ -299,6 +306,8 @@ function init() {
   $('undoBtn').addEventListener('click', undo);
   $('openBtn').addEventListener('click', () => startAction(api.openFolder));
   $('resumeBtn').addEventListener('click', () => startAction(api.resume));
+  $('sampleCard').hidden = !sampleWanted(location.search);
+  $('sampleBtn').addEventListener('click', () => startAction(api.openSample));
   for (const a of $('pageTabs').querySelectorAll('[data-page]')) a.addEventListener('click', (e) => { e.preventDefault(); go(a.dataset.page); });
   addEventListener('hashchange', () => { if ($('start').hidden) go(location.hash.slice(1)); });
   buildEntries();

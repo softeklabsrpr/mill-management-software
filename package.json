@@ -1,7 +1,7 @@
 {
   "name": "mill-management-software",
   "productName": "Mill Management Software",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Simple daily register for a flour mill in the browser: wheat bought, production, empty bags. Data stays as CSV files in a folder on your computer.",
   "private": true,
   "license": "UNLICENSED",
@@ -10,6 +10,7 @@
     "precache": "node scripts/precache.js",
     "e2e": "node --test --test-concurrency=1 test/e2e/*.e2e.js",
     "samples": "node scripts/make-samples.js",
+    "sample-folder": "node scripts/make-sample-folder.js",
     "serve": "node scripts/serve.js"
   },
   "devDependencies": {
