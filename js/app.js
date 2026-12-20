@@ -3,6 +3,7 @@
 // Pages (horizontal tabs in the top bar): Entries (opens first), History, Settings. Until a folder is open,
 // the start screen asks for one (first visit) or for one click to continue.
 import Calc from './calc.js';
+import * as Config from './config.js';
 import { api } from './api.js';
 import { $, h, icon, toast, hideToast, confirmModal } from './ui.js';
 import { fmt, kg, today, monthLabel } from './format.js';
@@ -55,9 +56,12 @@ async function startAction(fn) {
 // ---------- data ----------
 async function refresh() {
   const d = await api.load();
-  Object.assign(state, { rows: d.rows, months: d.months, dataDir: d.dataDir, undo: d.undo || null });
-  $('dataError').hidden = !d.error;
-  $('dataErrorText').textContent = d.error || '';
+  Object.assign(state, { rows: d.rows, months: d.months, dataDir: d.dataDir, undo: d.undo || null, settingsSaved: !!d.settingsSaved });
+  // The folder's bag sizes, Choker limit and printed gate pass settings (settings.json, D-060) apply to every screen.
+  Config.use(d.settings || Config.defaults(d.rows));
+  const error = d.error || d.settingsError;
+  $('dataError').hidden = !error;
+  $('dataErrorText').textContent = error || '';
   render();
 }
 

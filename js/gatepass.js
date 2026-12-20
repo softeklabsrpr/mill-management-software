@@ -4,6 +4,7 @@
 // Edit: the pass opens in the form, its date fixed; Save changes shows before -> after and saves only after Yes.
 // A failed save keeps the pass in the form and offers Try again. Print makes a slip with window.print().
 import Calc from './calc.js';
+import * as Config from './config.js';
 import { api } from './api.js';
 import { $, h, icon, toast, confirmEdit, saveWithRetry, focusFirstError } from './ui.js';
 import { clean, field } from './forms.js';
@@ -31,17 +32,16 @@ function suggestions(rows, field) {
   const out = [...seen.values()].sort((a, b) => a.localeCompare(b));
   return field === 'product' ? [...Calc.ACTIVE.map((p) => p.label), ...out.filter((x) => !Calc.productOf(x))] : out;
 }
+// Each product's bag sizes, suggested in the Filling box once the item is a product: Settings' sizes, then any in stock.
+function sizeOptions(rows) {
+  const stock = Calc.bagStock(rows);
+  return Calc.ACTIVE.map((p) => h('datalist', { id: 'gp-sizes-' + Calc.keyOf(p) }, Config.sizesFor(p.label, stock).map((s) => h('option', { value: String(s) }))));
+}
 
 // ---------- printing ----------
-export const slipSettings = {
-  get name() { return localStorage.getItem('mill.slipName') || ''; },
-  set name(v) { localStorage.setItem('mill.slipName', v); },
-  get rates() { return localStorage.getItem('mill.slipRates') !== '0'; },
-  set rates(v) { localStorage.setItem('mill.slipRates', v ? '1' : '0'); },
-};
-
-// The printed slip: plain Tabler markup; only #printArea prints (Bootstrap's d-print-* classes).
-export function slip(pass, { name = slipSettings.name, rates = slipSettings.rates } = {}) {
+// The printed slip: plain Tabler markup; only #printArea prints (Bootstrap's d-print-* classes). The mill name and
+// whether rates print come from the folder's settings (Settings > Printed gate pass, D-062).
+export function slip(pass, { name = Config.settings().mill_name, rates = Config.settings().print_rates } = {}) {
   const line = (label, value) => h('div', { class: 'col-6 mb-2' }, h('div', { class: 'text-secondary small' }, label), h('div', { class: 'fw-bold' }, value || '–'));
   const diff = pass.kanta_kg !== '' && pass.kanta_kg != null ? Calc.round2(Number(pass.kanta_kg) - pass.kg) : null;
   const cols = ['#', 'Item', 'Bags', 'Filling kg', 'Weight kg', ...(rates ? ['Rate ₹/bag', 'Amount ₹'] : [])];
@@ -55,7 +55,7 @@ export function slip(pass, { name = slipSettings.name, rates = slipSettings.rate
     h('table', { class: 'table table-sm table-bordered mb-3' },
       h('thead', {}, h('tr', {}, cols.map((c, i) => h('th', { class: i >= 2 ? 'text-end' : '' }, c)))),
       h('tbody', {}, pass.items.map((r, i) => h('tr', {},
-        h('td', {}, String(i + 1)), h('td', {}, r.product), h('td', { class: 'text-end' }, fmt(r.bags)), h('td', { class: 'text-end' }, fmt(r.filling_kg)),
+        h('td', {}, String(i + 1)), h('td', {}, Calc.itemName(r.product)), h('td', { class: 'text-end' }, fmt(r.bags)), h('td', { class: 'text-end' }, fmt(r.filling_kg)),
         h('td', { class: 'text-end' }, fmt(r.weight_kg)),
         rates && h('td', { class: 'text-end' }, r.rate_per_bag === '' ? '–' : rs(r.rate_per_bag)),
         rates && h('td', { class: 'text-end' }, r.amount === '' ? '–' : rs(r.amount)))),
@@ -85,8 +85,7 @@ export function printPass(pass) {
 export function createGatePassPage(ctx) {
   const fields = Object.fromEntries(HEAD.map(([n, label, o]) => [n, field(n, { label, ...o, list: o.list && 'gp-list-' + o.list })]));
   const lists = Object.fromEntries(LISTS.map((l) => [l, h('datalist', { id: 'gp-list-' + l })]));
-  // Each product's bag sizes, suggested in the Filling box once the item is a product.
-  const sizeLists = Calc.ACTIVE.map((p) => h('datalist', { id: 'gp-sizes-' + Calc.keyOf(p) }, p.sizes.map((s) => h('option', { value: String(s) }))));
+  const sizeLists = h('div', { hidden: true });
   let editing = null, showErrors = false, lines = [];
 
   const itemsBody = h('tbody');
@@ -115,7 +114,7 @@ export function createGatePassPage(ctx) {
     warn,
     h('div', { class: 'row' }, fields.note.el),
     h('div', { class: 'd-flex justify-content-end gap-2' }, cancelBtn, saveBtn),
-    ...Object.values(lists), ...sizeLists);
+    ...Object.values(lists), sizeLists);
   enterToNext(form);
 
   function addLine(v = {}) {
@@ -149,7 +148,7 @@ export function createGatePassPage(ctx) {
     lines.forEach((l, i) => {
       for (const k of Object.keys(l.fbs)) { const e = err(`items.${i}.${k}`); l[k].classList.toggle('is-invalid', !!e); l.fbs[k].textContent = e || ''; }
       const p = Calc.productOf(l.product.value);
-      l.filling_kg.setAttribute('list', p && Calc.productByLabel(p).sizes.length ? 'gp-sizes-' + Calc.keyOf(Calc.productByLabel(p)) : '');
+      l.filling_kg.setAttribute('list', p && !Calc.productByLabel(p).retired ? 'gp-sizes-' + Calc.keyOf(Calc.productByLabel(p)) : '');
       const bags = Number(clean('bags', l.bags.value)) || 0, fill = Number(clean('filling_kg', l.filling_kg.value)) || 0, rate = clean('rate_per_bag', l.rate_per_bag.value);
       l.weight.textContent = bags && fill ? kg(Calc.round2(bags * fill)) : '–';
       l.amount.textContent = bags && rate !== '' && Number(rate) >= 0 ? rs(Calc.round2(bags * Number(rate))) : '–';
@@ -241,7 +240,7 @@ export function createGatePassPage(ctx) {
       h('thead', {}, h('tr', {}, ['No.', 'Date', 'Party', 'Vehicle', 'Items', 'Bags', 'Weight', 'Amount', ''].map((c, i) => h('th', { class: i >= 5 && i < 8 ? 'text-end' : '' }, c)))),
       h('tbody', {}, passes.map((p) => h('tr', { 'data-pass': p.pass_no },
         h('td', { class: 'fw-bold' }, p.pass_no), h('td', { class: 'text-nowrap' }, dayLabel(p.date)), h('td', {}, p.party), h('td', {}, p.vehicle || '–'),
-        h('td', {}, p.items.map((r) => `${r.product} ${fmt(r.bags)}`).join(', ')),
+        h('td', {}, p.items.map((r) => `${Calc.itemName(r.product)} ${fmt(r.bags)}`).join(', ')),
         num(p.bags), num(p.kg, kg), num(p.amount, rs),
         h('td', { class: 'text-end text-nowrap' },
           h('button', { type: 'button', class: 'btn btn-sm', onclick: () => ctx.onPrint(p) }, icon('printer'), 'Print'), ' ',
@@ -252,6 +251,7 @@ export function createGatePassPage(ctx) {
   function refresh() {
     const rows = ctx.rows();
     for (const l of LISTS) lists[l].replaceChildren(...suggestions(rows, l).map((v) => h('option', { value: v })));
+    sizeLists.replaceChildren(...sizeOptions(rows));
     if (!editing && !saveBtn.classList.contains('btn-loading')) {
       // Keep a number the user typed; move the suggested one on when the data changed (a folder opened) or it is taken now.
       const v = fields.pass_no.input.value;

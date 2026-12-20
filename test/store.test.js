@@ -78,7 +78,7 @@ test('update rewrites in place, keeps id/created_at/date; refuses date change an
   assert.deepEqual((await readMonth(dir, '2026-12')).map((r) => r.id), [a.id, b.id]);
   await assert.rejects(store.update(a.date, a.id, W('2026-12-09')), /cannot be changed/);
   assert.equal(await store.update(a.date, 'nope', W(a.date)), null);
-  const old = { ...Object.fromEntries(Calc.COLUMNS.map((c) => [c, ''])), id: 'old', date: '2026-12-03', type: 'SOLD', product: 'Atta', weight_kg: '10' };
+  const old = { ...Object.fromEntries(Calc.COLUMNS.map((c) => [c, ''])), id: 'old', date: '2026-12-03', type: 'SOLD', product: 'Mill Atta', weight_kg: '10' };
   dir.put('2026-12.csv', Csv.toCsv([...(await readMonth(dir, '2026-12')), old]));
   await assert.rejects(store.update(old.date, 'old', W(old.date)), /cannot be edited/);
 });

@@ -4,6 +4,7 @@
 // of the stock and bags-in-hand checks. Save changes shows before -> after and saves only after Yes.
 // A failed save keeps the entry in the form and offers Try again.
 import Calc from './calc.js';
+import * as Config from './config.js';
 import { api } from './api.js';
 import { h, icon, toast, confirmEdit, saveWithRetry, focusFirstError } from './ui.js';
 import { enterToNext, fmt, kg, rs, today } from './format.js';
@@ -54,7 +55,8 @@ function messageBox(kind, title) {
 
 /**
  * One entry form. build({ add, f }) lays out the fields (add(name, opts) returns the field's element)
- * and returns { el, render(check, values), reset?(), afterSave?(row) } for its live parts.
+ * and returns { el, render(check, values), reset?(), prepare?(row) } for its live parts. prepare(row) runs before the
+ * form is filled (row: the entry being edited, or null) and when the data changes: the bag grid sets its sizes there.
  * ctx: { rows() -> all saved rows, onSaved() after a save, onDone() when an edit ends }.
  */
 function entryForm({ type, label, saveLabel, describe, initial = {}, lockHint = 'The date of a saved entry cannot be changed', ctx, build }) {
@@ -94,6 +96,7 @@ function entryForm({ type, label, saveLabel, describe, initial = {}, lockHint = 
   f.load = (row, saved) => {
     f.editing = row || null;
     f.showErrors = false;
+    body.prepare?.(f.editing);
     const date = (saved && fields.date.input.value) || today();
     const input = row ? Calc.inputFromRow(row) : { date, ...initial, ...(typeof initial.fresh === 'function' ? initial.fresh(saved) : {}) };
     for (const [n, fl] of Object.entries(fields)) fl.input.value = input[n] ?? '';
@@ -107,6 +110,7 @@ function entryForm({ type, label, saveLabel, describe, initial = {}, lockHint = 
     render();
   };
   f.render = render;
+  f.sync = () => body.prepare?.(f.editing);
   f.focusFirst = () => { const el = form.querySelector('input:not([disabled]):not([type="date"])'); if (el) el.focus(); };
   f.setOff = (off) => { for (const el of form.elements) if (el !== cancelBtn) el.disabled = off || (el === fields.date.input && !!f.editing); };
 
@@ -190,6 +194,8 @@ function productionForm(ctx) {
   };
   const tKg = item('Packed weight', 'live-products'), tBags = item('Bags packed', 'live-bags'), tRec = item('Recovery', 'live-recovery'), tDiff = item('Difference (wheat − packed)', 'live-wastage');
   const tShares = item('Share of each product', 'live-shares');
+  const tChoker = item('Choker (Mota + Fine)', 'live-choker');
+  const chokerWarn = h('div', { class: 'alert alert-danger', role: 'alert', 'data-testid': 'choker-warning', hidden: true });
   const nowHour = () => Calc.hourValue(new Date().getHours());
   return entryForm({
     type: 'PRODUCTION_HOUR', label: 'Production', saveLabel: 'Save production', ctx,
@@ -199,9 +205,11 @@ function productionForm(ctx) {
     build(b) {
       const row1 = h('div', { class: 'row' }, dateField(b.add), b.add('hour', { label: 'Hour', required: true, type: 'select', options: HOURS, col: 'col-md-3' }),
         b.add('weight_kg', { label: 'Wheat used (kg)', placeholder: 'Optional', col: 'col-md-3' }), b.add('bags', { label: 'Wheat bags', placeholder: 'Optional', col: 'col-md-2' }));
-      const grid = bagGrid(b.add);
+      const grid = bagGrid(b);
       return {
-        el: h('div', {}, stockText, row1, grid.el, liveBox, warn.el, h('div', { class: 'row' }, b.add('note', { label: 'Note (optional)', col: 'col-12' }))),
+        el: h('div', {}, stockText, row1, grid.el, liveBox, chokerWarn, warn.el, h('div', { class: 'row' }, b.add('note', { label: 'Note (optional)', col: 'col-12' }))),
+        // The sizes in Settings, and when editing the hour's own sizes too (a size removed since stays, D-061).
+        prepare: (row) => grid.sync(row ? Calc.parseBags(row.bags_by_size) : {}),
         render(c, v) {
           grid.render(v);
           const by = Calc.bagTotals(Calc.bagsFromInput(v));
@@ -214,6 +222,11 @@ function productionForm(ctx) {
           const sh = Calc.productShares(by.kg);
           const made = Calc.PRODUCTS.filter((p) => sh[p] > 0);
           tShares.textContent = made.length ? made.map((p) => `${p} ${fmt(sh[p])}%`).join(' · ') : '–';
+          // Choker % (D-059): at or over the limit in Settings shows red, with a note; it does not block the save.
+          const ck = Calc.chokerPct(by.kg), limit = Config.chokerLimit(), over = Calc.chokerOver(ck, limit);
+          tChoker.replaceChildren(kgs > 0 ? h('span', { class: 'badge ' + (over ? 'bg-danger text-danger-fg' : 'bg-success-lt') }, fmt(ck) + '%') : '–', h('span', { class: 'text-secondary fw-normal ms-1 small' }, `limit ${fmt(limit)}%`));
+          chokerWarn.hidden = !over;
+          if (over) chokerWarn.replaceChildren(h('h4', { class: 'alert-title' }, `Choker is ${fmt(ck)}% of this hour's packing`), h('div', {}, `That is at or over the limit of ${fmt(limit)}% (Choker Mota + Choker Fine). Check the mill and the operator. You can still save.`));
           const pe = b.f.showErrors ? c.errors.products : null;
           productsErr.hidden = !pe; productsErr.textContent = pe || '';
           liveBox.classList.toggle('border-danger', !!pe);
@@ -259,8 +272,10 @@ function stockForm(ctx) {
     type: 'STOCK_ADJUST', label: 'Product stock correction', saveLabel: 'Save stock correction', ctx,
     describe: (r) => 'Stock correction: ' + Calc.describeFields({ bags_by_size: r.bags_by_size }),
     build(b) {
-      const grid = bagGrid(b.add, { minus: true });
+      const grid = bagGrid(b, { minus: true });
       return {
+        // Sizes in Settings, sizes that still have stock (so they can be counted off), and an edited row's own sizes.
+        prepare: (row) => grid.sync(Calc.addBags(Calc.bagStock(b.f.otherRows()), row ? Calc.parseBags(row.bags_by_size) : {})),
         el: h('div', {}, h('div', { class: 'row' }, dateField(b.add), b.add('note', { label: 'Note (optional)', placeholder: 'e.g. opening stock, stock count', col: 'col-md-8' })),
           h('h4', { class: 'mb-1' }, 'Bags to add to the stock'), h('p', { class: 'text-secondary small' }, 'For stock already in the mill (opening stock), or after counting: a plain number adds bags, a minus (−5) takes them off.'),
           grid.el, productsErr),
@@ -354,7 +369,7 @@ export function createEntryCard(ctx) {
       const stock = Calc.productStock(rows), bags = Calc.bagStock(rows);
       stockList.replaceChildren(bagTable(Calc.shownProducts((p) => stock[p.label] !== 0), stock, bags, 'product-stock', 'In hand'));
     }
-    Object.values(forms).forEach((f) => f.render());
+    Object.values(forms).forEach((f) => { f.sync(); f.render(); });
   }
 
   function edit(row) {

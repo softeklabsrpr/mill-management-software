@@ -1,5 +1,5 @@
 // Gate pass rules (D-051): one CSV row per item line; the pass's own fields repeat on each of its lines. Pure JS.
-import { productOf } from './products.js';
+import { productOf, itemName } from './products.js';
 import { num, round2, blank, text, isValidDate, emptyRow, wholeAboveZero, aboveZero, zeroOrMore } from './rows.js';
 import { bagStock, bagStart } from './sums.js';
 
@@ -96,6 +96,6 @@ export function passInput(pass) {
   return {
     date: pass.date, pass_no: pick('pass_no'), party: pick('party'), vehicle: pick('vehicle'), driver: pick('driver'), order_no: pick('order_no'),
     invoice_no: pick('invoice_no'), broker: pick('broker'), kanta_kg: pick('kanta_kg'), note: pick('note'),
-    items: pass.items.map((r) => ({ product: r.product, bags: r.bags, filling_kg: r.filling_kg, rate_per_bag: r.rate_per_bag })),
+    items: pass.items.map((r) => ({ product: itemName(r.product), bags: r.bags, filling_kg: r.filling_kg, rate_per_bag: r.rate_per_bag })),
   };
 }

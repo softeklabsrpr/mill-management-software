@@ -1,5 +1,5 @@
 // Stock and summaries: everything worked out from saved rows. Pure JS (no DOM, no files).
-import { PRODUCTS, PRODUCT_COLS, productOf, parseBags, addBags, bagTotals } from './products.js';
+import { PRODUCTS, PRODUCT_COLS, CHOKER, productOf, parseBags, addBags, bagTotals } from './products.js';
 import { TYPES, PRODUCTION_TYPES, num, round2, sortNewestFirst } from './rows.js';
 
 const isProduction = (r) => PRODUCTION_TYPES.includes(r.type);
@@ -33,14 +33,23 @@ export function productShares(byProduct) {
   return Object.fromEntries(PRODUCTS.map((p) => [p, total > 0 ? round2((num(byProduct[p]) / total) * 100) : 0]));
 }
 
-// One production row (an hour, or an old whole day): kg made, bags packed, wastage and recovery.
+// Choker % (D-059): Choker Mota + Choker Fine as a share of all products packed. The mill watches it per hour: an
+// hour at or over the limit (Settings, 30% by default) shows in red, a sign the mill is not being run properly.
+export function chokerPct(byProduct) {
+  const total = PRODUCTS.reduce((t, p) => t + num(byProduct && byProduct[p]), 0);
+  return total > 0 ? round2((CHOKER.reduce((t, p) => t + num(byProduct[p]), 0) / total) * 100) : 0;
+}
+export const chokerOver = (pct, limit) => num(pct) > 0 && num(pct) >= num(limit);
+
+// One production row (an hour, or an old whole day): kg made, bags packed, each product's share %, Choker %, wastage and recovery.
 // Recovery % = products kg ÷ wheat kg; with no wheat entered, recovery and wastage are 0 (shown as –).
 export function productionTotals(row) {
   const wheatKg = num(row && row.weight_kg);
   const productsKg = round2(PRODUCT_COLS.reduce((t, c) => t + num(row && row[c]), 0));
   const bags = Object.values(bagTotals(parseBags(row && row.bags_by_size)).bags).reduce((a, b) => a + b, 0);
+  const by = row ? byProductOf(row) : {};
   return {
-    productsKg, bags,
+    productsKg, bags, shares: productShares(by), chokerPct: chokerPct(by),
     wastageKg: wheatKg > 0 ? round2(wheatKg - productsKg) : 0,
     recoveryPct: wheatKg > 0 ? round2((productsKg / wheatKg) * 100) : 0,
   };
@@ -92,6 +101,7 @@ export function summarize(rows) {
     produced: { byProduct: Object.fromEntries(PRODUCTS.map((p) => [p, 0])), totalKg: 0, bags: 0, bySize: {}, hours: 0 },
     wastageKg: 0,
     recoveryPct: 0,
+    chokerPct: 0,
     emptyBagsSold: { bags: 0, amount: 0 },
     emptyBagsDiscarded: { bags: 0 },
     gatePasses: { passes: 0, bags: 0, kg: 0, amount: 0 },
@@ -129,6 +139,7 @@ export function summarize(rows) {
   for (const p of PRODUCTS) s.produced.byProduct[p] = round2(s.produced.byProduct[p]);
   s.produced.totalKg = round2(PRODUCTS.reduce((t, p) => t + s.produced.byProduct[p], 0));
   s.produced.bags = Object.values(bagTotals(s.produced.bySize).bags).reduce((a, b) => a + b, 0);
+  s.chokerPct = chokerPct(s.produced.byProduct);
   s.emptyBagsSold.amount = round2(s.emptyBagsSold.amount);
   // A day's (or month's) recovery uses all its wheat and all its products: wheat is often entered once a shift.
   if (s.processed.kg > 0) {
@@ -143,7 +154,7 @@ function flatSummary(s) {
   const out = {
     wheat_bags: s.wheatIn.bags, wheat_kg: s.wheatIn.kg, wheat_amount: s.wheatIn.amount,
     prod_bags: s.processed.bags, prod_kg: s.processed.kg, hours: s.produced.hours, packed_bags: s.produced.bags,
-    products_kg: s.produced.totalKg, wastage_kg: s.wastageKg, recovery_pct: s.recoveryPct,
+    products_kg: s.produced.totalKg, wastage_kg: s.wastageKg, recovery_pct: s.recoveryPct, choker_pct: s.chokerPct,
     bags_sold: s.emptyBagsSold.bags, bags_sold_amount: s.emptyBagsSold.amount, bags_discarded: s.emptyBagsDiscarded.bags,
     gp_passes: s.gatePasses.passes, gp_bags: s.gatePasses.bags, gp_kg: s.gatePasses.kg, gp_amount: s.gatePasses.amount,
   };

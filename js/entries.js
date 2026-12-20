@@ -1,6 +1,6 @@
 // The entry rules: check what the forms give and turn it into a row to save, and back again for Edit.
 // Pure JS; the forms run these live and the store runs them again when it saves.
-import { PRODUCTS, PRODUCT_COLS, ACTIVE, PRODUCT_LIST, productByLabel, bagField, formatBags, parseBags, bagTotals } from './products.js';
+import { PRODUCTS, PRODUCT_COLS, PRODUCT_LIST, productByLabel, bagField, bagFieldOf, formatBags, parseBags, bagTotals } from './products.js';
 import { TYPES, num, round2, blank, text, isValidDate, emptyRow, hourIndex, hourValue, hourLabel, wholeAboveZero, aboveZero, zeroOrMore, wholeOrBlank } from './rows.js';
 import { wheatStock, bagsInHand } from './sums.js';
 
@@ -21,17 +21,17 @@ function price(input, rateField, qty, unit) {
   return { rate: qty > 0 ? round2(amount / qty) : 0, amount: round2(amount) };
 }
 
-// The bag counts in form input ("bags.atta.25": "20"), as bags by size. Only current products are offered.
-// set(field, message) gets each bad count; minus: a stock correction may take bags off.
+// The bag counts in form input ("bags.atta.25": "20"), as bags by size. Every bag-size box the form has counts: the
+// sizes in Settings and, when editing, the row's own sizes even if one was removed from Settings since (D-061).
+// Only current products are taken. set(field, message) gets each bad count; minus: a stock correction may take bags off.
 export function bagsFromInput(input, set = () => {}, minus = false) {
   const out = {};
-  for (const p of ACTIVE) {
-    for (const size of p.sizes) {
-      const f = bagField(p, size), v = input && input[f];
-      const err = wholeOrBlank(v, `${p.label} ${size} kg`, minus);
-      if (err) { set(f, err); continue; }
-      if (num(v)) (out[p.label] = out[p.label] || {})[String(size)] = num(v);
-    }
+  for (const [f, v] of Object.entries(input || {})) {
+    const b = bagFieldOf(f);
+    if (!b || b.p.retired) continue;
+    const err = wholeOrBlank(v, `${b.p.label} ${b.size} kg`, minus);
+    if (err) { set(f, err); continue; }
+    if (num(v)) (out[b.p.label] = out[b.p.label] || {})[String(b.size)] = num(v);
   }
   return out;
 }
@@ -155,7 +155,7 @@ export function changedFields(a = {}, b = {}) {
   const ba = parseBags(a.bags_by_size), bb = parseBags(b.bags_by_size);
   for (const p of PRODUCT_LIST) {
     const sizes = new Set([...Object.keys(ba[p.label] || {}), ...Object.keys(bb[p.label] || {})]);
-    for (const s of [...sizes].sort((x, y) => p.sizes.indexOf(Number(x)) - p.sizes.indexOf(Number(y)))) {
+    for (const s of [...sizes].sort((x, y) => y - x)) {
       const x = (ba[p.label] || {})[s] || 0, y = (bb[p.label] || {})[s] || 0;
       if (x !== y) out.push({ col: 'bags_by_size', label: bagLabel(p.label, s), before: x ? String(x) : '', after: y ? String(y) : '' });
     }

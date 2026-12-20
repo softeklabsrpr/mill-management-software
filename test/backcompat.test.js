@@ -23,7 +23,7 @@ test('a v2.1 folder opens with the v2.1 totals under the new product names', asy
   assert.deepEqual(Calc.wheatStock(rows), { bags: 753, kg: 37150 });
   assert.equal(Calc.bagsInHand(rows), 344);
   assert.deepEqual(Calc.productStock(rows), {
-    'Maida IST': 3560, 'Maida 2nd': 1925, Suji: 658, 'Suji 2nd': 0, Choker: 10670, 'Choker Fine': 400, Atta: 2700, Dalia: 470,
+    'Maida 1st': 3560, 'Maida 2nd': 1925, 'Suji Moti': 658, 'Suji Barik': 0, 'Choker Mota': 10670, 'Choker Fine': 400, 'Mill Atta': 2700, 'Chakki Atta': 0, Dalia: 470,
   });
   assert.deepEqual(Calc.bagStock(rows), {}, 'v2 had no bag sizes: bag stock starts at 0 until counted');
 
@@ -32,7 +32,7 @@ test('a v2.1 folder opens with the v2.1 totals under the new product names', asy
   assert.deepEqual(s.processed, { bags: 7340, kg: 367000 });
   assert.equal(s.produced.totalKg, 359520);
   assert.deepEqual(s.produced.byProduct, {
-    'Maida IST': 80660, 'Maida 2nd': 36875, Suji: 21995, 'Suji 2nd': 0, Choker: 43905, 'Choker Fine': 22100, Atta: 146665, Dalia: 7320,
+    'Maida 1st': 80660, 'Maida 2nd': 36875, 'Suji Moti': 21995, 'Suji Barik': 0, 'Choker Mota': 43905, 'Choker Fine': 22100, 'Mill Atta': 146665, 'Chakki Atta': 0, Dalia: 7320,
   });
   assert.equal(s.produced.bags, 0);
   assert.equal(s.recoveryPct, Math.round((359520 / 367000) * 10000) / 100);
@@ -65,11 +65,11 @@ test('in a v2.1 folder, old rows are delete-only and new hours add alongside the
   const day = Calc.summarize(after.filter((r) => r.date === '2026-12-20'));
   assert.equal(day.produced.hours, 1);
   assert.equal(day.produced.bags, 16);
-  assert.ok(day.produced.byProduct.Atta >= 500 && day.produced.byProduct['Maida IST'] >= 300);
+  assert.ok(day.produced.byProduct['Mill Atta'] >= 500 && day.produced.byProduct['Maida 1st'] >= 300);
   // Bag stock starts with the first bags by size; the old passes before it were kg only.
-  assert.deepEqual(Calc.bagStock(after), { 'Maida IST': { 50: 6 }, Atta: { 50: 10 } });
-  const pass = { date: '2026-12-20', party: 'Party A', vehicle: 'RJ 01 AB 1234', driver: 'Ram', kanta_kg: '600', items: [{ product: 'Atta', bags: '12', filling_kg: '50' }] };
-  assert.deepEqual(Calc.buildGatePass(pass, after).warnings, ['Only 10 bags of Atta 50 kg in stock; this pass sends 12.']);
+  assert.deepEqual(Calc.bagStock(after), { 'Maida 1st': { 50: 6 }, 'Mill Atta': { 50: 10 } });
+  const pass = { date: '2026-12-20', party: 'Party A', vehicle: 'RJ 01 AB 1234', driver: 'Ram', kanta_kg: '600', items: [{ product: 'Mill Atta', bags: '12', filling_kg: '50' }] };
+  assert.deepEqual(Calc.buildGatePass(pass, after).warnings, ['Only 10 bags of Mill Atta 50 kg in stock; this pass sends 12.']);
   assert.deepEqual(Calc.buildGatePass(pass, rows).warnings, [], 'no bag stock counted yet: nothing to warn about');
   await store.remove(oldDay.date, oldDay.id);
   assert.ok(!(await store.load()).rows.some((r) => r.id === oldDay.id), 'an old row can still be deleted');

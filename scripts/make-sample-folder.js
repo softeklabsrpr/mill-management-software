@@ -1,5 +1,6 @@
 // Builds the "Try with sample data" folder: about two months of a MADE-UP mill (2026-10-21 to 2026-12-20), with
-// production entered by the hour in bags of each size (v3). Every name, vehicle, rate and weight here is invented.
+// production entered by the hour in bags of each size (v3), and the folder's settings.json (v3.1: bag sizes, Choker
+// limit, mill name). Every name, vehicle, rate and weight here is invented.
 // Never put real data in it.
 // The rows are made by the app's own rules (Calc.buildEntry, Calc.buildGatePass) and written by its own CSV
 // writer; the last day goes through the app's own store (js/store.js), so backups/ and log.csv are real ones.
@@ -11,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Calc from '../js/calc.js';
+import * as Config from '../js/config.js';
 import Csv from '../js/csv.js';
 import { createStore } from '../js/store.js';
 import { FakeDir } from '../test/fake-fs.js';
@@ -34,9 +36,27 @@ const PARTIES = ['Annapurna Kirana', 'City Bakers', 'Gupta General Store', 'Hote
 const VEHICLES = ['XX-01-AB-1234', 'XX-02-CD-5678', 'XX-03-EF-2468', 'XX-04-GH-1357', 'XX-05-JK-9090'];
 const DRIVERS = ['Ramesh', 'Mohan', 'Iqbal', 'Gurpreet'];
 const BROKERS = ['Sharma Dalal', 'Jain Dalal', ''];
-// Made-up yields (share of the wheat used) and rates (₹ per kg, for the gate pass rate per bag). The rest is wastage.
-const YIELD = { 'Maida IST': 0.40, 'Maida 2nd': 0.18, Suji: 0.06, 'Suji 2nd': 0.02, Choker: 0.16, 'Choker Fine': 0.10, Atta: 0.04 };
-const RATE = { 'Maida IST': 33, 'Maida 2nd': 27.5, Suji: 36, 'Suji 2nd': 30, Choker: 21.5, 'Choker Fine': 23, Atta: 30 };
+// Made-up yields: about 93% of the wheat is packed; Choker (Mota + Fine) is a share of that picked per hour (mostly
+// 22-28%, now and then 30% or more, so the red Choker check shows), the other products share the rest in these
+// proportions. Rates (₹ per kg) are for the gate pass rate per bag.
+const PACKED = 0.93;
+const OTHERS = { 'Maida 1st': 0.40, 'Maida 2nd': 0.16, 'Suji Moti': 0.06, 'Suji Barik': 0.025, 'Mill Atta': 0.04, 'Chakki Atta': 0.03 };
+const CHOKER_SPLIT = { 'Choker Mota': 0.62, 'Choker Fine': 0.38 };
+const RATE = { 'Maida 1st': 33, 'Maida 2nd': 27.5, 'Suji Moti': 36, 'Suji Barik': 30, 'Choker Mota': 21.5, 'Choker Fine': 23, 'Mill Atta': 30, 'Chakki Atta': 34 };
+// The mill's bag sizes (kg), as its Settings would have them. Maida 1st 30 kg is removed on the last day (through the
+// store, so the change is in log.csv): the older hours keep their 30 kg bags.
+const SIZES = { maida: [50, 44, 30, 47, 25], maida2: [50, 25, 10], suji: [50, 30, 25], suji2: [50, 25, 10], chokar: [45, 25, 10], chokar_fine: [48, 30, 10], atta: [50, 25, 10, 5], chakki_atta: [50, 25, 10] };
+Config.use({ bag_sizes: SIZES, choker_limit_pct: 30, mill_name: 'Shree Example Flour Mill', print_rates: true });
+// One day a new operator ran the mill: Choker over 30% all day.
+const BAD_DAY = '2026-12-17';
+const yields = (date) => {
+  const ck = date === BAD_DAY ? 0.305 + rand() * 0.03 : rand() < 0.08 ? 0.30 + rand() * 0.04 : 0.22 + rand() * 0.06;
+  const other = Object.values(OTHERS).reduce((a, b) => a + b, 0);
+  return {
+    ...Object.fromEntries(Object.entries(OTHERS).map(([p, y]) => [p, PACKED * (1 - ck) * (y / other)])),
+    ...Object.fromEntries(Object.entries(CHOKER_SPLIT).map(([p, y]) => [p, PACKED * ck * y])),
+  };
+};
 
 const dates = [];
 for (let d = new Date(FIRST + 'T00:00:00Z'); d.toISOString().slice(0, 10) <= LAST; d.setUTCDate(d.getUTCDate() + 1)) dates.push(d.toISOString().slice(0, 10));
@@ -46,7 +66,7 @@ const offDays = new Set(['2026-11-01', '2026-11-08', '2026-11-22', '2026-12-06']
 // rest in its smallest bags. Always rounded down, so the bags never weigh more than `kg` (recovery stays under 100%);
 // returns the kg left over, which is packed in the next hour.
 function bagsFor(p, kg, input) {
-  const sizes = Calc.productByLabel(p).sizes;
+  const sizes = Config.sizesOf(Calc.productByLabel(p));
   const counts = {};
   let left = kg;
   const main = sizes[rand() < 0.75 ? 0 : 1];
@@ -73,7 +93,8 @@ function hourInputs(date, wheatBags) {
     const input = { type: 'PRODUCTION_HOUR', date, hour: Calc.hourValue(start + i), note: i === 4 && rand() < 0.15 ? 'Power cut 15 min' : '' };
     if (!once) Object.assign(input, { bags: String(bags), weight_kg: String(kg) });
     else if (i === 0) Object.assign(input, { bags: String(wheatBags), weight_kg: String(wheatBags * 50), note: 'Wheat for the shift' });
-    for (const [p, y] of Object.entries(YIELD)) carry[p] = bagsFor(p, (carry[p] || 0) + kg * y * (0.95 + rand() * 0.06), input);
+    if (date === BAD_DAY && i === 0) input.note = 'New operator';
+    for (const [p, y] of Object.entries(yields(date))) carry[p] = bagsFor(p, (carry[p] || 0) + kg * y * (0.98 + rand() * 0.03), input);
     return input;
   });
 }
@@ -85,7 +106,7 @@ function dayInputs(date, all, first) {
     out.push({
       type: 'STOCK_ADJUST', date, note: 'Opening stock, counted',
       'bags.maida.50': '60', 'bags.maida.44': '12', 'bags.maida2.50': '30', 'bags.suji.50': '18', 'bags.suji2.50': '6',
-      'bags.chokar.45': '40', 'bags.chokar.25': '20', 'bags.chokar_fine.48': '22', 'bags.atta.50': '14', 'bags.atta.10': '30',
+      'bags.chokar.45': '40', 'bags.chokar.25': '20', 'bags.chokar_fine.48': '22', 'bags.atta.50': '14', 'bags.atta.10': '30', 'bags.chakki_atta.25': '16',
     });
   }
   for (let i = 0, n = int(0, 2); i < n; i++) {
@@ -165,6 +186,7 @@ const viaStore = lastDay.filter((i) => i.type === 'PRODUCTION_HOUR').slice(-2);
 lastDay.filter((i) => !viaStore.includes(i)).forEach((input, k) => { const { row, error } = Calc.buildEntry(input, all); if (error) throw new Error(`${LAST}: ${error}`); keep(row, LAST, k); });
 const dir = new FakeDir('Mill sample data');
 for (const ym of [...new Set(all.map((r) => Calc.monthOf(r.date)))]) dir.put(ym + '.csv', Csv.toCsv(all.filter((r) => Calc.monthOf(r.date) === ym)));
+dir.put(Config.SETTINGS_FILE, Config.toText(Config.settings()));
 
 // 2. Then through the app's own store: real backups/ and log.csv lines, a gate pass, one edit and one delete.
 let clock = new Date(LAST + 'T11:40:00');
@@ -181,6 +203,8 @@ fix['bags.chokar.45'] = String(Number(fix['bags.chokar.45'] || 0) + 1);
 await store.update(LAST, hour.id, fix);
 const wrong = await store.add({ type: 'EMPTY_BAGS_DISCARDED', date: LAST, bags: '2', note: 'Entered by mistake' });
 await store.remove(LAST, wrong.id);
+// Maida 1st 30 kg bags are no longer packed: removed in Settings. The hours that have them keep them.
+await store.saveSettings(Config.withoutSize(Config.settings(), Calc.productByLabel('Maida 1st'), 30), 'remove Maida 1st 30 kg bags');
 
 // 3. Write the bundle the app loads, and a zip of the same folder.
 const files = {};
@@ -199,4 +223,6 @@ rmSync(tmp, { recursive: true, force: true });
 const count = (t) => rows.filter((r) => r.type === t).length;
 const s = Calc.summarize(rows);
 console.log(`${Object.keys(files).length} files, ${rows.length} rows: ${count('WHEAT_IN')} wheat bought, ${count('PRODUCTION_HOUR')} production hours, ${count('EMPTY_BAGS_SOLD')} bags sold, ${count('EMPTY_BAGS_DISCARDED')} discarded, ${count('STOCK_ADJUST')} stock corrections, ${passes} gate passes (${count('GATE_PASS')} item lines)`);
+const hoursCk = rows.filter((r) => r.type === 'PRODUCTION_HOUR').map((r) => Calc.productionTotals(r).chokerPct);
+console.log(`Choker % per hour: ${hoursCk.filter((x) => x >= 22 && x <= 28).length} of ${hoursCk.length} in 22-28%, ${hoursCk.filter((x) => x >= 30).length} at 30% or more, ${hoursCk.filter((x) => x < 22).length} under 22%, min ${Math.min(...hoursCk)} max ${Math.max(...hoursCk)}; days over 30%: ${Calc.dailySummary(rows).days.filter((d) => d.choker_pct >= 30).length}`);
 console.log(`wheat used ${s.processed.kg} kg, packed ${s.produced.totalKg} kg in ${s.produced.bags} bags, recovery ${s.recoveryPct}%; wheat stock`, Calc.wheatStock(rows), 'empty bags', Calc.bagsInHand(rows), 'product stock', Calc.productStock(rows));

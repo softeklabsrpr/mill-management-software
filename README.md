@@ -1,16 +1,19 @@
 # Mill Management Software
 
 A simple register for a flour mill, in the browser: wheat bought, production **by the hour** (the bags packed
-of each product and bag size: Maida IST, Maida 2nd, Suji, Suji 2nd, Choker, Choker Fine, Atta), the empty wheat
+of each product and bag size: Maida 1st, Maida 2nd, Suji Moti, Suji Barik, Choker Mota, Choker Fine, Mill Atta,
+Chakki Atta) with each product's % and a red Choker check, the empty wheat
 bags left to sell or throw away, gate passes for goods leaving the mill (printed as a slip), and the product
 stock in kg and in bags of each size.
 
 **Open it:** [softeklabsrpr.github.io/mill-management-software](https://softeklabsrpr.github.io/mill-management-software/)
 in **Google Chrome** or **Microsoft Edge** on a Windows computer.
 
-Status: **v3.0.0**: production is entered by the hour, as bags of each size (D-053 to D-057); recovery %, bag
-stock by size, gate passes take that stock down, the new product list. v2.x data folders open as they are.
-(v2.1.1: compact summary cards, "Try with sample data" on `?sample=1`; v2.1.0: gate passes, product stock, product shares: D-050 to D-052.) A static web app with no build step: [Tabler](https://tabler.io) (Bootstrap-based UI kit)
+Status: **v3.1.0**: the product list Maida 1st … Chakki Atta (D-058); each product's % and the Choker % (Mota +
+Fine) on every hour and day, red at or over a limit set in Settings (D-059); bag sizes edited in **Settings >
+Products and bag sizes** and kept in the data folder (`settings.json`, with backup, log and Undo), while saved
+hours keep their own sizes (D-060 to D-063). v2.x and v3.0 data folders open as they are.
+(v3.0.0: production by the hour, as bags of each size, recovery %, bag stock by size: D-053 to D-057; v2.1.1: compact summary cards, "Try with sample data" on `?sample=1`; v2.1.0: gate passes, product stock, product shares: D-050 to D-052.) A static web app with no build step: [Tabler](https://tabler.io) (Bootstrap-based UI kit)
 and Tabler Icons for the screens, [AG Grid Community](https://www.ag-grid.com) (default Quartz theme) for the
 tables, [PapaParse](https://www.papaparse.com) for the CSV files, and plain JavaScript modules. All of them are
 vendored under `vendor/` with their licences and load from the site itself. Hosted free on GitHub Pages. Your
@@ -78,11 +81,12 @@ Top bar: the name and version, then the page tabs **Entries** (opens first), **G
     invoice no., the items with bags, filling, weight, rate and amount, totals, kanta weight and the
     difference, and lines to sign: prepared by, gate / security, driver) and opens the browser's print box;
     only the slip prints, on A4 or A5. **Settings > Printed gate pass** sets the mill name at the top and
-    whether rates and amounts are printed (kept in this browser).
+    whether rates and amounts are printed (kept in the data folder's `settings.json`, D-062).
 - **Production** (entry tab, D-054): one entry per hour. Date, **Hour** (08:00 – 09:00 …), **Wheat used (kg)**
   and **Wheat bags** (both optional: enter them once for the shift if that is how the mill weighs), then a grid of
-  the bags packed: one line per product, one box per bag size (Maida IST 50, 44, 47 … kg). Live: packed weight
-  (Σ bags × size), bags packed, recovery %, difference (wheat − packed) and each product's share. An hour
+  the bags packed: one line per product, one box per bag size (the sizes in Settings; when editing, also the hour's
+  own sizes). Live: packed weight (Σ bags × size), bags packed, recovery %, difference (wheat − packed), each
+  product's share and the **Choker %** (Choker Mota + Choker Fine), with a red note at or over the limit (it still saves). An hour
   already saved for that date is refused ("Edit that hour instead"). After a save the form moves on to the next
   hour of the same day.
 - **Product stock** (entry tab, D-052, D-057): per product, the kg in hand = packed + corrections − sent out
@@ -93,8 +97,10 @@ Top bar: the name and version, then the page tabs **Entries** (opens first), **G
 - **History**: pick a month, see its summary cards (stock and bags in hand as at the month's end)
   and its table, the same as on Entries (views, dates, drawer, Edit and Delete). Edit
   opens the entry on the Entries page.
-- **Settings**: the data folder and **Change folder**, **Printed gate pass**, the **Backups** list with **Restore**, and the
-  **Change log** with **Put back**.
+- **Settings**: the data folder and **Change folder**; **Products and bag sizes** (add a size, remove one after a
+  confirm; a new size applies from the next entry, saved hours keep theirs, nothing saved is changed); **Production
+  checks** (the Choker % limit, 30% by default); **Printed gate pass**; the **Backups** list with **Restore**; the
+  **Change log** with **Put back**. The first three are kept in the data folder (`settings.json`).
 - **Undo** (top bar): puts back the last change (add, edit, delete, restore), one step at a time.
 
 ### The table (D-043, D-044)
@@ -124,7 +130,8 @@ in every column. The bold last row is the **Total** of the rows shown.
 - **Gate passes**: one row per item: date, pass no., party, item, bags, filling kg, kg, rate ₹/bag, amount ₹,
   vehicle, note, Print / Edit / Delete (Edit and Delete act on the whole pass).
 - **Production**: date, hour ("Whole day" for an entry from before v3), wheat bags, wheat kg, kg of each
-  product, total kg, bags packed, recovery %, note, Edit / Delete.
+  product with its % of the hour's packed kg, total kg, **Choker %**, bags packed, recovery %, note, Edit / Delete.
+  An hour with Choker at or over the limit is red (the By day table, the day drawer and History do the same per day).
 - **Empty bags**: date, action (**Sold** or **Discarded** badge), bags, rate ₹/bag, amount ₹,
   buyer, reason / note, Edit / Delete.
 - Old entries (product sold, v0.1 processed/produced) are in no view and no total. If there
@@ -136,7 +143,8 @@ The per-day sums come from `dailySummary` in `js/sums.js` (tested with `node --t
 ## Entry rules
 
 The rules live in `js/entries.js` (`buildEntry`) and `js/passes.js` (`buildGatePass`), with the products and
-bag sizes in `js/products.js`, so they are tested, and the store checks them again when it saves.
+products in `js/products.js` and the bag sizes read through `js/config.js`, so they are tested, and the store
+checks them again when it saves.
 
 1. **Wheat bought** (`WHEAT_IN`): bags a whole number above 0; weight kg above 0. Price: choose
    **Rate per kg** or **Total price** and enter one; the other is worked out
@@ -168,9 +176,10 @@ bag sizes in `js/products.js`, so they are tested, and the store checks them aga
 6. **Product stock correction** (`STOCK_ADJUST`, D-052, D-057): bags of each product and size, each a whole
    number (a minus takes off), at least one not 0; the kg columns are bags × size. It changes the product stock
    only; it is not production. Older kg-only corrections still count; they can be deleted, not edited.
-7. **Product names** (D-053): Maida is now **Maida IST**, Chokar **Choker**, Chokar fine **Choker Fine**;
-   **Suji 2nd** is new. The CSV columns did not change, so old files read with the new names and nothing is
-   rewritten. **Dalia** is no longer made: it is not offered for new entries, but old Dalia stays in the
+7. **Product names** (D-053, D-058): Maida / Maida IST is now **Maida 1st**, Suji **Suji Moti**, Suji 2nd **Suji
+   Barik**, Chokar / Choker **Choker Mota**, Chokar fine **Choker Fine**, Atta **Mill Atta**; **Chakki Atta** is new
+   (column `chakki_atta_kg`). The other CSV columns did not change, so old files read with the new names and nothing
+   is rewritten; gate pass items with an old name show and save under the new one. **Dalia** is no longer made: it is not offered for new entries, but old Dalia stays in the
    history, totals and stock wherever it has numbers.
 
 ## Where the data lives
@@ -182,6 +191,7 @@ All in the folder you opened (the browser remembers which folder, in this browse
 | `2026-12.csv`, … | One CSV per month, one row per entry. Opens in Excel (UTF-8 with BOM, CRLF). |
 | `backups/2026-12_2026-12-19_130136_add.csv` | The month file as it was just before a change (month, time, what change). The newest 30 are kept. |
 | `log.csv` | The change log: one line per entry changed (time, action, entry, what changed before → after, before, after, the backup). |
+| `settings.json` | The mill's settings (v3.1.0): each product's bag sizes, the Choker % limit, the mill name and print rates. Written with the first settings change (backed up as `backups/settings_<time>_<action>.json`); until then the app uses the sizes your entries already have, else 50 and 25 kg. |
 
 Nothing is uploaded; the web page has no server. The service worker caches only the app's own
 files, never the CSVs.
@@ -221,17 +231,18 @@ that syncs to the cloud). Month files are copied there; files already there are 
 
 Always in this order: `id, date, type, product, bags, weight_kg, rate_per_kg, amount, party, note,
 created_at, atta_kg, maida_kg, suji_kg, dalia_kg, chokar_kg, updated_at, maida2_kg, chokar_fine_kg, pass_no,
-vehicle, driver, order_no, invoice_no, broker, filling_kg, rate_per_bag, kanta_kg, hour, suji2_kg, bags_by_size`.
+vehicle, driver, order_no, invoice_no, broker, filling_kg, rate_per_bag, kanta_kg, hour, suji2_kg, bags_by_size,
+chakki_atta_kg`.
 New columns only ever go at the end; files from v0.2.0 (without `updated_at`), from v2.0.x (without the v2.1.0
-columns) and from v2.1.x (without the v3 columns) read fine,
+columns), from v2.1.x (without the v3 columns) and from v3.0.x (without `chakki_atta_kg`) read fine,
 their rows stay as they were, and the file gains the columns when that month is next saved.
-Files with or without a BOM, with CRLF or LF line ends, all read fine. Once a month is saved by v3.0.0,
-open it only with v3.0.0 or later (an older open page would drop the new columns when it saves; it is offered
+Files with or without a BOM, with CRLF or LF line ends, all read fine. Once a month is saved by v3.1.0,
+open it only with v3.1.0 or later (an older open page would drop the new columns when it saves; it is offered
 **Update available**).
 
-Columns by product (the column names are the old ones; the screens show the new names): `maida_kg` Maida IST,
-`maida2_kg` Maida 2nd, `suji_kg` Suji, `suji2_kg` Suji 2nd, `chokar_kg` Choker, `chokar_fine_kg` Choker Fine,
-`atta_kg` Atta, `dalia_kg` Dalia (old rows only). `bags_by_size` lists the bags packed (or corrected) as the
+Columns by product (the column names are the old ones; the screens show the new names): `maida_kg` Maida 1st,
+`maida2_kg` Maida 2nd, `suji_kg` Suji Moti, `suji2_kg` Suji Barik, `chokar_kg` Choker Mota, `chokar_fine_kg` Choker
+Fine, `atta_kg` Mill Atta, `chakki_atta_kg` Chakki Atta, `dalia_kg` Dalia (old rows only). `bags_by_size` lists the bags packed (or corrected) as the
 product's key and `size x count` pairs, for example `maida 50x40; chokar 45x10; atta 25x20`; the key is the
 column name without `_kg`. `PRODUCTION_HOUR` rows fill the columns like `PRODUCTION`, plus `hour` (`HH:00`, the
 start of the hour) and `bags_by_size`; `bags` and `weight_kg` (wheat used) may be blank.
@@ -260,8 +271,9 @@ you add are not kept when the app next saves that month. Real register files are
 **Try with sample data.** Open the app with `?sample=1` (for example
 `…/mill-management-software/?sample=1`) and the start screen shows **Try with sample data**. It copies a
 made-up mill's register (21 Oct to 20 Dec 2026: wheat bought, production by the hour in bags of each size
-for all 7 products, empty bags, about 80 gate passes, opening stock and a month-end bag count, `log.csv` and
-backups) into a folder in the browser's private storage and
+for all 8 products with Choker mostly 22-28% and some hours (and one day) at 30% or more, empty bags, about 80
+gate passes, opening stock and a month-end bag count, a `settings.json` (Maida 1st 30 kg removed on the last day,
+so older hours still show it), `log.csv` and backups) into a folder in the browser's private storage and
 opens it, so every screen works without picking a folder on the PC. Each press starts the sample again.
 It is never remembered as the data folder, and Change folder never copies it into a real folder. The same
 folder is in `samples/mill-sample-data.zip`. Both are made by `npm run sample-folder`
@@ -300,18 +312,21 @@ npm run sample-folder # regenerate samples/sample-folder.json and samples/mill-s
   products and shares, and an old v2.0.1 month file keeping its rows; (v3.0.0) production by the hour (bag grid,
   live recovery, next hour, one entry per hour, edit by bag size), bag stock by size and gate passes taking it
   down, old whole-day rows delete-only, and (`backcompat.e2e.js`) a v2.1 folder opening with its v2.1 totals and
-  nothing written.
+  nothing written; (`v31.e2e.js`, v3.1.0) the % and Choker % columns and the red check with its limit, adding and
+  removing a bag size (settings.json, backup, log, Undo), an old hour keeping a removed size when edited, and a v3.0
+  folder opening with its totals and nothing written.
 
 | Path | Purpose |
 |---|---|
 | `index.html` | The page: top bar, start screen, the day drawer, the confirm box, messages, update prompt |
 | `js/theme.js` | Sets light or the saved dark theme before the page is drawn |
 | `js/app.js` | Pages (Entries, Gate pass, History), start screen, Undo, delete |
-| `js/settings.js` | The Settings page: folder, printed gate pass, backups and Restore, change log and Put back |
+| `js/settings.js` | The Settings page: folder, products and bag sizes, Choker limit, printed gate pass, backups and Restore, change log and Put back |
 | `js/forms.js`, `js/bags.js`, `js/grid.js`, `js/cards.js` | The entry card and forms, the bag-size grid and tables, the table and day drawer, the summary cards |
 | `js/gatepass.js` | The Gate pass page (form, list) and the printed slip |
 | `js/ui.js`, `js/format.js` | Small screen helpers (elements, messages, the edit confirm, Save / Try again), number and date formats |
-| `js/products.js` | **The products and bag sizes** (one list: names, old names, CSV column, sizes), bags-by-size text |
+| `js/products.js` | **The products** (one list: names, old names, CSV column, order), bags-by-size text |
+| `js/config.js` | **The folder's settings** (`settings.json`): bag sizes, Choker limit, printed gate pass; defaults and checks |
 | `js/rows.js` | The CSV columns, entry types, dates and hours, field checks |
 | `js/entries.js`, `js/passes.js`, `js/sums.js` | Entry rules (`buildEntry`), gate pass rules (`buildGatePass`), stock and summaries; pure JS |
 | `js/calc.js` | One object with all of the above, for the screens and the store |

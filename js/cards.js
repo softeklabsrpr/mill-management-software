@@ -1,6 +1,7 @@
 // Summary cards for a set of rows (today, or one month). Stock and bags in hand are running totals
 // over all rows up to `upto`. All cards look the same (D-045); red only for a negative stock.
 import Calc from './calc.js';
+import * as Config from './config.js';
 import { h, icon } from './ui.js';
 import { fmt, kg, rs } from './format.js';
 
@@ -24,8 +25,11 @@ export function summaryCards(rows, allRows, upto) {
   // Dalia (retired in v3) shows only where it still has numbers.
   const made = Calc.shownProducts((p) => s.produced.byProduct[p.label] !== 0);
   const kept = Calc.shownProducts((p) => pstock[p.label] !== 0);
+  // Choker % (Mota + Fine, D-059): red at or over the limit in Settings.
+  const ckOver = Calc.chokerOver(s.chokerPct, Config.chokerLimit());
   const products = h('div', { class: 'd-flex flex-wrap gap-1 mt-1' }, made.map((p) =>
-    h('span', { class: 'badge ' + (s.produced.byProduct[p] ? 'bg-primary-lt' : 'bg-secondary-lt') }, `${p} ${fmt(s.produced.byProduct[p])}` + (share[p] ? ` (${fmt(share[p])}%)` : ''))));
+    h('span', { class: 'badge ' + (s.produced.byProduct[p] ? 'bg-primary-lt' : 'bg-secondary-lt') }, `${p} ${fmt(s.produced.byProduct[p])}` + (share[p] ? ` (${fmt(share[p])}%)` : ''))),
+    s.produced.totalKg > 0 && h('span', { class: 'badge ' + (ckOver ? 'bg-danger text-danger-fg' : 'bg-secondary-lt'), 'data-testid': 'card-choker', title: `Choker Mota + Choker Fine; limit ${fmt(Config.chokerLimit())}%` }, `Choker ${fmt(s.chokerPct)}%`));
   const stockBadges = h('div', { class: 'd-flex flex-wrap gap-1 mt-1' }, kept.map((p) =>
     h('span', { class: 'badge ' + (pstock[p] < 0 ? 'bg-danger-lt' : pstock[p] ? 'bg-primary-lt' : 'bg-secondary-lt') }, `${p} ${fmt(pstock[p])}`)));
   const stockTotal = Calc.round2(Calc.PRODUCTS.reduce((t, p) => t + pstock[p], 0));

@@ -9,9 +9,12 @@
 //   4. adds one line per entry that changed to log.csv (time, action, before -> after, and the backup
 //      that holds the month as it was), so any change can be traced and put back from Settings.
 // Undo puts back the month file as it was before the last change (kept in memory for this visit).
+// The folder's settings.json (bag sizes, Choker limit, printed gate pass, D-060) is changed the same way: backup,
+// safe write, log line, Undo, Restore.
 import Papa from './papa.js';
 import Calc from './calc.js';
 import Csv from './csv.js';
+import { SETTINGS_FILE, defaults, parseSettings, toText, settingsChanges } from './config.js';
 
 export const BACKUP_DIR = 'backups';
 export const KEEP_BACKUPS = 30;
@@ -21,7 +24,8 @@ export const LOG_COLUMNS = ['time', 'action', 'month', 'entry_date', 'entry_id',
 
 const MONTH_FILE = /^(\d{4}-\d{2})\.csv$/;
 // backups/2026-12_2026-12-19_125501_edit.csv: month, when it was copied, and what change followed.
-const BACKUP_FILE = /^(\d{4}-\d{2})_(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})(\d{2})_([a-z]+)\.csv$/;
+// backups/settings_2026-12-19_125501_edit.json: the same for settings.json.
+const BACKUP_FILE = /^(\d{4}-\d{2}|settings)_(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})(\d{2})_([a-z]+)\.(csv|json)$/;
 const ACTIONS = { add: 'Before adding', edit: 'Before editing', delete: 'Before deleting', undo: 'Before undo', restore: 'Before restoring' };
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -82,16 +86,17 @@ const backupsDir = (dir, create) => dir.getDirectoryHandle(BACKUP_DIR, { create 
 
 export function parseBackupName(name) {
   const m = BACKUP_FILE.exec(name);
-  if (!m || !ACTIONS[m[8]]) return null;
+  if (!m || !ACTIONS[m[8]] || (m[1] === 'settings') !== (m[9] === 'json')) return null;
   const [y, mo, d, h, mi, s] = m.slice(2, 8).map(Number);
-  return { name, month: m[1], time: new Date(y, mo - 1, d, h, mi, s), action: m[8], label: ACTIONS[m[8]] };
+  const settings = m[1] === 'settings';
+  return { name, month: settings ? '' : m[1], file: settings ? SETTINGS_FILE : m[1] + '.csv', settings, time: new Date(y, mo - 1, d, h, mi, s), action: m[8], label: ACTIONS[m[8]] };
 }
 
 // Newest first. Only files that exactly match the backup name pattern are listed (or ever deleted).
 async function backupNames(bdir) {
   const names = [];
   for await (const e of bdir.values()) if (e.kind === 'file' && parseBackupName(e.name)) names.push(e.name);
-  const key = (n) => n.slice(8); // the timestamp part sorts as text
+  const key = (n) => n.slice(n.indexOf('_') + 1); // the timestamp part sorts as text
   return names.sort((a, b) => key(b).localeCompare(key(a)) || b.localeCompare(a));
 }
 
@@ -100,7 +105,8 @@ export async function listBackups(dir) {
   if (!bdir) return [];
   return Promise.all((await backupNames(bdir)).map(async (name) => {
     const text = await readText(bdir, name);
-    return { ...parseBackupName(name), rows: Csv.parseMonth(text).length };
+    const info = parseBackupName(name);
+    return { ...info, rows: info.settings ? null : Csv.parseMonth(text).length };
   }));
 }
 
@@ -123,6 +129,24 @@ export function logLines(beforeRows, afterRows, { time, action, month, backup })
   return out;
 }
 
+// The log line of a settings change: what differs, e.g. "Maida 1st bag sizes: 50 kg, 25 kg → 50 kg, 25 kg, 44 kg".
+export function settingsLogLines(beforeText, afterText, { time, action, backup }) {
+  const read = (t) => { try { return parseSettings(t); } catch { return defaults(); } };
+  const ch = settingsChanges(read(beforeText), read(afterText));
+  return [{ time, action, month: '', entry_date: '', entry_id: '', type: 'Settings', what: ch.length ? ch.map((c) => `${c.label}: ${c.before || '–'} → ${c.after || '–'}`).join('; ') : 'No settings changed', before: '', after: '', backup }];
+}
+
+// The folder's settings (D-060, D-063): settings.json, or while it is not there the defaults for these rows (and the
+// printed gate pass settings this browser kept before v3.1, `legacy`). Never writes. A file that cannot be read gives
+// the defaults and an error to show; the next settings change backs it up before writing a good one.
+export async function readSettings(dir, rows, legacy = {}) {
+  const text = await readText(dir, SETTINGS_FILE);
+  if (text == null) return { settings: defaults(rows, legacy), saved: false };
+  try { return { settings: parseSettings(text), saved: true }; } catch (e) {
+    return { settings: defaults(rows, legacy), saved: true, error: `${SETTINGS_FILE} could not be read (${e.message}), so the default bag sizes are shown. Restore it from Settings > Backups, or change a setting to write a new one.` };
+  }
+}
+
 export async function readLog(dir) {
   const text = await readText(dir, LOG_FILE);
   if (text == null) return [];
@@ -137,39 +161,42 @@ async function appendLog(dir, lines) {
   await writeVerified(dir, LOG_FILE, '\uFEFF' + (old ? old + '\r\n' : '') + body + '\r\n');
 }
 
-export function createStore(dir, { now = () => new Date() } = {}) {
+// legacy(): the settings this browser kept before v3.1 (mill name, print rates), used until settings.json exists.
+export function createStore(dir, { now = () => new Date(), legacy = () => ({}) } = {}) {
   let undo = [];
   let lastWarning;
   let queue = Promise.resolve();
   // One change at a time, in the order asked.
   const serial = (fn) => { const p = queue.then(fn, fn); queue = p.catch(() => {}); return p; };
 
-  // Copy the month file as it is now into backups/, write `text` over it, prune old backups.
-  // Returns what undo needs to put it back.
-  async function change(ym, text, action, label) {
-    const name = ym + '.csv';
-    const before = (await readText(dir, name)) ?? Csv.toCsv([]);
+  // Copy the file (a month CSV, or settings.json) as it is now into backups/, write `text` over it, prune old
+  // backups, log what changed. before: the text to back up when the file is not there yet. Returns what undo needs.
+  async function change(file, text, action, label, before) {
+    before = (await readText(dir, file)) ?? before;
+    const settings = file === SETTINGS_FILE;
+    const ym = settings ? '' : file.replace(/\.csv$/, '');
     const bdir = await backupsDir(dir, true);
     const taken = new Set(await backupNames(bdir));
     let t = now();
     let bname;
     // Two changes in the same second: move the time on a second so no backup is overwritten.
-    while (taken.has((bname = `${ym}_${stamp(t)}_${action}.csv`))) t = new Date(t.getTime() + 1000);
+    while (taken.has((bname = `${settings ? 'settings' : ym}_${stamp(t)}_${action}.${settings ? 'json' : 'csv'}`))) t = new Date(t.getTime() + 1000);
     await writeFile(bdir, bname, before);
-    await writeVerified(dir, name, text);
+    await writeVerified(dir, file, text);
     for (const old of (await backupNames(bdir)).slice(KEEP_BACKUPS)) {
       await bdir.removeEntry(old).catch((e) => console.warn('Could not delete old backup', old, e));
     }
     // The change is saved by now; a log that cannot be written is reported, not hidden.
     let warning;
     try {
-      await appendLog(dir, logLines(Csv.parseMonth(before), Csv.parseMonth(text), { time: t.toISOString(), action, month: ym, backup: bname }));
+      const info = { time: t.toISOString(), action, month: ym, backup: bname };
+      await appendLog(dir, settings ? settingsLogLines(before, text, info) : logLines(Csv.parseMonth(before), Csv.parseMonth(text), info));
     } catch (e) {
       console.warn('Could not write the change log', e);
       warning = `Saved, but the change log (${LOG_FILE}) could not be written: ${e.message}`;
     }
     lastWarning = warning;
-    return { ym, before, label, backup: bname };
+    return { file, before, label, backup: bname };
   }
   const remember = (step) => { undo = [...undo, step].slice(-UNDO_LIMIT); };
 
@@ -180,7 +207,7 @@ export function createStore(dir, { now = () => new Date() } = {}) {
     const ym = Calc.monthOf(date);
     const next = fn(await readMonth(dir, ym));
     if (!next) return false;
-    remember(await change(ym, Csv.toCsv(next), action, typeof label === 'function' ? label() : label));
+    remember(await change(ym + '.csv', Csv.toCsv(next), action, typeof label === 'function' ? label() : label, Csv.toCsv([])));
     return true;
   }
   // Remove the rows of `date` that match. label(first row removed) names the change. Returns true if any was found.
@@ -193,8 +220,20 @@ export function createStore(dir, { now = () => new Date() } = {}) {
   return {
     dir,
     async load() {
-      return { months: await listMonths(dir), rows: await readAll(dir), undo: undo.length ? undo[undo.length - 1].label : null };
+      const rows = await readAll(dir);
+      const s = await readSettings(dir, rows, legacy());
+      return { months: await listMonths(dir), rows, settings: s.settings, settingsSaved: s.saved, settingsError: s.error, undo: undo.length ? undo[undo.length - 1].label : null };
     },
+
+    // Save the folder's settings (D-060): one backup, one Undo step, one log line. While settings.json is not there yet,
+    // the backup holds the settings that were in use. Returns the saved settings, or null when nothing changed.
+    saveSettings: (next, label) => serial(async () => {
+      const cur = (await readSettings(dir, await readAll(dir), legacy())).settings;
+      if (!settingsChanges(cur, next).length) return null;
+      const text = toText(next);
+      remember(await change(SETTINGS_FILE, text, 'edit', label || 'change settings', toText(cur)));
+      return parseSettings(text);
+    }),
 
     // Validate and add one entry. Throws on bad input or a failed write. All months are read so the
     // rules that need totals (empty bags in hand, wheat stock, the hour already saved) see every saved row.
@@ -258,11 +297,11 @@ export function createStore(dir, { now = () => new Date() } = {}) {
     // Remove every line of one gate pass. Returns true if it was found.
     removeGatePass: (date, passNo) => serial(() => removeWhere(date, (r) => r.type === 'GATE_PASS' && r.date === date && r.pass_no === String(passNo), () => `delete Gate pass ${passNo} ${date}`)),
 
-    // Put the month file back as it was before the last change. Returns what was undone, or null.
+    // Put the file (a month, or settings.json) back as it was before the last change. Returns what was undone, or null.
     undo: () => serial(async () => {
       const step = undo[undo.length - 1];
       if (!step) return null;
-      await change(step.ym, step.before, 'undo');
+      await change(step.file, step.before, 'undo');
       undo = undo.slice(0, -1);
       return step.label;
     }),
@@ -272,14 +311,14 @@ export function createStore(dir, { now = () => new Date() } = {}) {
     // A problem after the last change was saved (the change log), or undefined.
     get warning() { return lastWarning; },
 
-    // Make a backup the month file again (the current file is backed up first, and Undo can go back).
+    // Make a backup the month file (or settings.json) again (the current file is backed up first, and Undo can go back).
     restore: (name) => serial(async () => {
       const info = parseBackupName(name);
       if (!info) throw new Error('Not a backup file: ' + name);
       const text = await readText(await backupsDir(dir, false), name);
       if (text == null) throw new Error('That backup is no longer in the backups folder.');
-      Csv.parseMonth(text); // must still be a readable CSV
-      remember(await change(info.month, text, 'restore', `restore ${info.month} from backup`));
+      if (info.settings) parseSettings(text); else Csv.parseMonth(text); // must still be readable
+      remember(await change(info.file, text, 'restore', `restore ${info.settings ? 'settings' : info.month} from backup`));
       return info;
     }),
   };

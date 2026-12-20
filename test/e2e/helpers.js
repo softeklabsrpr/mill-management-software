@@ -21,6 +21,11 @@ export const TODAY = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDat
 export const MONTH = TODAY.slice(0, 7);
 // A month file written by v2.1 (one production entry per day, old product names): every test folder starts with it.
 export const SAMPLE = readFileSync(join(repo, 'test/fixtures/v2.1-month-2026-11.csv'), 'utf8');
+// A settings.json with v3.0's bag sizes (the screens' tests type into these boxes).
+export const SETTINGS_V30 = JSON.stringify({ bag_sizes: {
+  maida: [50, 44, 47, 30, 25, 45, 49, 40, 56, 33], maida2: [50, 25, 10, 45], suji: [50, 30, 44, 49, 25], suji2: [50, 25, 10],
+  chokar: [45, 25, 30, 47, 48], chokar_fine: [48, 47, 30], atta: [50, 25, 10, 5], chakki_atta: [50, 25],
+}, choker_limit_pct: 30, mill_name: '', print_rates: true }, null, 2) + '\n';
 
 const SITE = ['index.html', 'manifest.webmanifest', 'sw.js', 'precache.js', 'js', 'icons', 'vendor', 'samples'];
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.json': 'application/json', '.zip': 'application/zip' };

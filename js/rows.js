@@ -6,10 +6,10 @@ export const PASS_COLS = ['pass_no', 'vehicle', 'driver', 'order_no', 'invoice_n
 
 // CSV columns, in file order. New columns only ever go at the end, so existing positions never move:
 // v0.2.0's, then updated_at (D-041), then v2.1.0's (D-050, D-051), then v3.0.0's (D-054): the hour of a
-// production entry, Suji 2nd, and the bags packed by size.
+// production entry, Suji Barik (was Suji 2nd), and the bags packed by size; then v3.1.0's Chakki Atta (D-058).
 export const COLUMNS = ['id', 'date', 'type', 'product', 'bags', 'weight_kg', 'rate_per_kg', 'amount', 'party', 'note', 'created_at',
   'atta_kg', 'maida_kg', 'suji_kg', 'dalia_kg', 'chokar_kg', 'updated_at', 'maida2_kg', 'chokar_fine_kg', ...PASS_COLS,
-  'hour', 'suji2_kg', 'bags_by_size'];
+  'hour', 'suji2_kg', 'bags_by_size', 'chakki_atta_kg'];
 if (PRODUCT_COLS.some((c) => !COLUMNS.includes(c))) throw new Error('Every product needs its kg column in COLUMNS.');
 
 // Entry types that count in the sums. `entered: false`: still read and counted, but no longer entered

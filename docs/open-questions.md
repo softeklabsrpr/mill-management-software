@@ -16,8 +16,11 @@ Answered questions move into the decision log as a D-xxx entry.
 | Q-008 | Do entries ever need editing or deleting after saving? | Edit/delete in CSV needs care. | Open |
 | Q-009 | Should it print or export a daily/monthly report? | Optional feature. | Open |
 | Q-012 | The Mill-Hourly-v3 prototype also keeps **new (packing) bag stock** with reorder levels, takes bags off when packing and refuses a save when short; it has **bag types** assigned to fill weights, and **Old Bardana** grades (Grade 1, Grade 2, Damaged; receive, sell, regrade). Wanted in the app? | Not built in v3.0.0; each is a new register with its own rules and stock. | Open |
-| Q-013 | Should the bag sizes of each product be editable in the app (Settings), or are they fixed in `js/products.js`? | A size not in the list cannot be entered; a size that disappears from the list is lost when an old hour is edited. | Open |
+| Q-013 | Should the bag sizes of each product be editable in the app (Settings), or are they fixed in `js/products.js`? | A size not in the list cannot be entered; a size that disappears from the list is lost when an old hour is edited. | Answered → D-060, D-061 |
 | Q-014 | A night shift past midnight: do the hours after 00:00 belong to the day the shift started, or to the next date? | Today the hour's own date is used; a shift report would split. | Open |
 | Q-015 | Is wheat weighed per hour or once per shift? | Per-hour recovery is only meaningful with per-hour wheat; with once a shift only the day's recovery is (the app shows both). | Open |
 | Q-016 | Should a products total above the wheat used block a save again (as in v2), for example per day? | Dropped in v3 (D-056) because wheat may be entered once a shift. | Open |
 | Q-017 | v2 folders have product stock in kg only. Should the app ask for an opening bag count by size when a v2 folder is first opened in v3? | Bag stock by size starts at 0 until counted (D-057). | Open |
+| Q-018 | Is the v3.1 product mapping right: Maida IST → Maida 1st, Suji → Suji Moti, Suji 2nd → Suji Barik, Choker → Choker Mota, Atta → Mill Atta (D-058)? | It is labels only: a wrong pair is one line in `js/products.js`, no data changes. | Asked |
+| Q-019 | Should the Choker % check also watch other shares (for example Maida 1st below a floor), or warn the owner beyond the red line (a daily list of red hours)? | v3.1 checks Choker Mota + Fine only (D-059). | Open |
+| Q-020 | Should a Choker % at or over the limit ask for a note (the reason) before the hour is saved? | Today it shows red and still saves. | Open |

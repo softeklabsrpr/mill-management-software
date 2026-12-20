@@ -22,8 +22,8 @@ test('a v2.1 folder opens with its totals under the new product names, and openi
   assert.match(await card('card-bags'), /344 in hand/);
   assert.match(await card('card-product-stock'), /20,383 kg/);
   const ps = await card('card-product-stock');
-  for (const want of ['Maida IST 3,560', 'Maida 2nd 1,925', 'Suji 658', 'Choker 10,670', 'Choker Fine 400', 'Atta 2,700', 'Dalia 470']) assert.ok(ps.includes(want), want);
-  assert.ok(!/Chokar|Maida 1|Maida \d/.test(ps.replace('Maida 2nd', '')), 'only the new names');
+  for (const want of ['Maida 1st 3,560', 'Maida 2nd 1,925', 'Suji Moti 658', 'Choker Mota 10,670', 'Choker Fine 400', 'Mill Atta 2,700', 'Dalia 470']) assert.ok(ps.includes(want), want);
+  assert.ok(!/Chokar|Maida IST|Suji 2nd|(?<!Mill |Chakki )Atta|Choker \d|Suji \d/.test(ps), 'only the new names');
 
   // History, November: the month's products and its whole-day entries.
   await page.locator('#pageTabs [data-page=history]').click();

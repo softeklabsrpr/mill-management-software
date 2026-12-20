@@ -1,7 +1,7 @@
 {
   "name": "mill-management-software",
   "productName": "Mill Management Software",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Simple register for a flour mill in the browser: wheat bought, production by the hour and bag size, empty bags, gate passes, product stock. Data stays as CSV files in a folder on your computer.",
   "private": true,
   "license": "UNLICENSED",

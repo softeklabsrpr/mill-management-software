@@ -25,6 +25,16 @@ const remember = (h) => idb('readwrite', (s) => s.put(h, 'folder')).catch(() => 
 const recall = () => idb('readonly', (s) => s.get('folder')).catch(() => undefined);
 
 const RW = { mode: 'readwrite' };
+// The printed gate pass settings v2.1-v3.0 kept in this browser: used until the folder has its own settings.json, which
+// then takes them along with the first settings change (a one-time copy, D-062).
+function legacy() {
+  const out = {};
+  const name = localStorage.getItem('mill.slipName'), rates = localStorage.getItem('mill.slipRates');
+  if (name) out.mill_name = name;
+  if (rates != null) out.print_rates = rates !== '0';
+  return out;
+}
+const storeFor = (h) => createStore(h, { legacy });
 let store = null;
 let sample = false; // the open folder is the made-up sample in browser storage
 
@@ -60,7 +70,7 @@ export const api = {
     const h = await recall();
     if (!h) return { ok: false, error: 'No folder remembered. Open one.' };
     if ((await h.requestPermission(RW)) !== 'granted') return { ok: false, error: 'Permission was not given. Press Continue again and choose "Allow".' };
-    store = createStore(h);
+    store = storeFor(h);
     sample = false;
     return { ok: true, name: h.name };
   },
@@ -80,7 +90,7 @@ export const api = {
     try {
       const old = store && !sample && store.dir; // sample data is never copied into a real folder
       const copied = old && !(await old.isSameEntry(h)) ? await copyMonths(old, h) : 0;
-      store = createStore(h);
+      store = storeFor(h);
       sample = false;
       await remember(h);
       return { ok: true, dataDir: h.name, copied };
@@ -130,6 +140,8 @@ export const api = {
     if (!(await store.removeGatePass(date, passNo))) throw new Error('Gate pass not found. It may already be deleted.');
     return {};
   }),
+  // The folder's settings (bag sizes, Choker limit, printed gate pass): saved with a backup, a log line and Undo.
+  saveSettings: wrap(async (next, label) => ({ settings: await store.saveSettings(next, label) }), ' Nothing was changed.'),
   undo: wrap(async () => ({ label: await store.undo() })),
   listBackups: wrap(async () => ({ backups: await store.listBackups() })),
   readLog: wrap(async () => ({ log: await store.readLog() })),

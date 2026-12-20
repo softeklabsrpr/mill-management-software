@@ -6,6 +6,7 @@ import { FakeDir } from './fake-fs.js';
 import { writeSample, sampleWanted } from '../js/sample.js';
 import { createStore, listBackups, readLog } from '../js/store.js';
 import Calc from '../js/calc.js';
+import * as Config from '../js/config.js';
 import Csv from '../js/csv.js';
 
 const bundle = JSON.parse(readFileSync(new URL('../samples/sample-folder.json', import.meta.url), 'utf8'));
@@ -53,7 +54,7 @@ test('the sample folder is two months of hourly rows that pass the app\'s own ch
   assert.ok(passes.filter((p) => p.items.length > 1).length >= 30);
   assert.ok(passes.every((p) => Number(p.kanta_kg) > 0 && p.vehicle && p.driver));
   assert.equal(count('PRODUCTION'), 0, 'no v2 whole-day rows in the v3 sample');
-  for (const col of ['maida_kg', 'maida2_kg', 'suji_kg', 'suji2_kg', 'chokar_kg', 'chokar_fine_kg', 'atta_kg']) assert.ok(rows.some((r) => Number(r[col]) > 0), col);
+  for (const col of ['maida_kg', 'maida2_kg', 'suji_kg', 'suji2_kg', 'chokar_kg', 'chokar_fine_kg', 'atta_kg', 'chakki_atta_kg']) assert.ok(rows.some((r) => Number(r[col]) > 0), col);
   assert.ok(rows.every((r) => !(Number(r.dalia_kg) > 0)), 'Dalia is not made any more');
   // One row per date and hour; the kg columns are the bags times their sizes.
   const hours = rows.filter((r) => r.type === 'PRODUCTION_HOUR');
@@ -65,8 +66,20 @@ test('the sample folder is two months of hourly rows that pass the app\'s own ch
   assert.ok(stock.bags > 0 && Calc.bagsInHand(rows) >= 0);
   assert.ok(Object.values(Calc.productStock(rows)).every((kg) => kg >= 0));
   for (const [p, sizes] of Object.entries(Calc.bagStock(rows))) for (const [size, n] of Object.entries(sizes)) assert.ok(n >= 0, `${p} ${size} kg: ${n} bags`);
+  // Choker % per hour is mostly 22-28%, with some hours (and one day) at 30% or more so the red check shows.
+  const ck = hours.map((r) => Calc.productionTotals(r).chokerPct);
+  assert.ok(ck.filter((x) => x >= 22 && x <= 28).length / ck.length > 0.7, 'mostly 22-28%');
+  assert.ok(ck.filter((x) => x >= 30).length >= 20 && ck.filter((x) => x >= 30).length / ck.length < 0.15, 'a few hours at 30% or more');
+  assert.ok(Calc.dailySummary(rows).days.some((d) => d.choker_pct >= 30));
+  // settings.json: the sizes in use, Maida 1st 30 kg removed on the last day while older hours keep their 30 kg bags.
+  const settings = Config.parseSettings(bundle.files['settings.json']);
+  assert.deepEqual(settings.bag_sizes.maida, [50, 44, 47, 25]);
+  assert.equal(settings.choker_limit_pct, 30);
+  assert.ok(hours.some((r) => /^maida [^;]*\b30x/.test(r.bags_by_size)), 'old hours keep 30 kg bags');
+  assert.ok(Object.keys(bundle.files).some((p) => /^backups\/settings_.*_edit\.json$/.test(p)));
   // The log and backups were made by the store.
   const dir = await writeSample(new FakeDir('opfs'), bundle);
   assert.ok((await readLog(dir)).length >= 5);
   assert.ok((await readLog(dir)).some((l) => l.action === 'edit') && (await readLog(dir)).some((l) => l.action === 'delete'));
+  assert.ok((await readLog(dir)).some((l) => l.type === 'Settings' && /Maida 1st bag sizes/.test(l.what)));
 });

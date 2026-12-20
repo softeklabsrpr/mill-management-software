@@ -4,6 +4,7 @@
 // D-044: no column filters; click a column name to sort. The only filters are the dates and the Entry type switch.
 // Old SOLD/PROCESSED/PRODUCED rows are in no view and no sum; a note above the table opens them.
 import Calc from './calc.js';
+import * as Config from './config.js';
 import { $, h, icon } from './ui.js';
 import { dayLabel, fmt, rs } from './format.js';
 import { segmented } from './forms.js';
@@ -30,6 +31,21 @@ function show(kind, v) {
 }
 const n = (v) => (v === '' || v == null ? null : Number(v));
 
+// Production %s (D-059): a product's kg with its share of the packed total beside it, and the Choker % (Mota + Fine)
+// in red at or over the limit in Settings; such a line is red too, so a bad hour or day shows at a glance.
+const pctOf = (part, total) => (Number(total) > 0 && Number(part) ? Calc.round2((Number(part) / Number(total)) * 100) : 0);
+const over = (pct) => Calc.chokerOver(pct, Config.chokerLimit());
+function kgPct(v, pct) {
+  if (isZero(v)) return DASH;
+  return h('span', {}, fmt(v), pct ? [' ', h('span', { class: 'text-secondary small', 'data-pct': '' }, fmt(pct) + '%')] : null);
+}
+// A badge in an AG Grid cell, centred in the row's height.
+const inCell = (el) => h('div', { class: 'd-flex align-items-center justify-content-end h-100' }, el);
+function chokerBadge(pct) {
+  if (isZero(pct)) return DASH;
+  return h('span', { class: 'badge ' + (over(pct) ? 'bg-danger text-danger-fg' : 'bg-secondary-lt'), 'data-testid': 'choker-pct', title: `Choker Mota + Choker Fine; limit ${fmt(Config.chokerLimit())}%` }, fmt(pct) + '%');
+}
+
 // Date filter: from only = that one day; from and to = the range.
 function inRange(date, from, to) {
   if (!from) return true;
@@ -45,8 +61,12 @@ function actionBadge(row) {
 // Columns of one entry type: used by its table view and by its section in the day drawer.
 // kind: 'n' (count), 'kg', 'rs' (₹), 'pct' -> right-aligned numbers; 'text'; 'action' (badge).
 // products: the product labels to show (every current one, and Dalia only where there is old Dalia data).
-const productFields = (products) => products.map((p) => ({ label: p + ' kg', kind: 'kg', get: (r) => n(r[Calc.productByLabel(p).col]) }));
+// withPct: each product's kg shows its % of the line's packed total.
 const totals = (r) => (r.isTotal ? r.t : Calc.productionTotals(r));
+const productFields = (products, withPct) => products.map((p) => {
+  const get = (r) => n(r[Calc.productByLabel(p).col]);
+  return { label: p + ' kg', kind: 'kg', get, ...(withPct ? { pct: (r) => pctOf(get(r), totals(r).productsKg) } : {}) };
+});
 const entryCols = (products) => ({
   WHEAT_IN: [
     { label: 'Bags', kind: 'n', get: (r) => n(r.bags) },
@@ -61,8 +81,9 @@ const entryCols = (products) => ({
     { label: 'Hour', kind: 'text', get: (r) => (r.isTotal ? '' : r.type === 'PRODUCTION' ? 'Whole day' : Calc.hourLabel(r.hour)), width: 140 },
     { label: 'Wheat bags', kind: 'n', get: (r) => n(r.bags) },
     { label: 'Wheat kg', kind: 'kg', get: (r) => n(r.weight_kg) },
-    ...productFields(products),
+    ...productFields(products, true),
     { label: 'Total kg', kind: 'kg', get: (r) => totals(r).productsKg },
+    { label: 'Choker %', kind: 'choker', get: (r) => totals(r).chokerPct },
     { label: 'Bags packed', kind: 'n', get: (r) => totals(r).bags },
     { label: 'Recovery %', kind: 'pct', get: (r) => totals(r).recoveryPct },
     { label: 'Note', kind: 'text', get: (r) => r.note, flex: true },
@@ -79,7 +100,7 @@ const entryCols = (products) => ({
   GATE_PASS: [
     { label: 'Pass no.', kind: 'text', get: (r) => r.pass_no, width: 100 },
     { label: 'Party', kind: 'text', get: (r) => r.party },
-    { label: 'Item', kind: 'text', get: (r) => r.product },
+    { label: 'Item', kind: 'text', get: (r) => Calc.itemName(r.product) },
     { label: 'Bags', kind: 'n', get: (r) => n(r.bags) },
     { label: 'Filling kg', kind: 'kg', get: (r) => n(r.filling_kg) },
     { label: 'Kg', kind: 'kg', get: (r) => n(r.weight_kg) },
@@ -113,7 +134,7 @@ function totalOf(view, rows) {
   }
   if (view === 'PRODUCTION') {
     const t = { isTotal: true, date: 'Total', type: view, bags: s.processed.bags, weight_kg: s.processed.kg,
-      t: { productsKg: s.produced.totalKg, bags: s.produced.bags, recoveryPct: s.recoveryPct } };
+      t: { productsKg: s.produced.totalKg, bags: s.produced.bags, recoveryPct: s.recoveryPct, chokerPct: s.chokerPct } };
     Calc.PRODUCTS.forEach((p, i) => { t[Calc.PRODUCT_COLS[i]] = s.produced.byProduct[p]; });
     return t;
   }
@@ -133,6 +154,9 @@ function numCol(headerName, valueGetter, kind, extra) {
   };
 }
 function gridCol(c) {
+  // Pinned next to the date, so it is in view however far the table is scrolled.
+  if (c.kind === 'choker') return numCol(c.label, (p) => c.get(p.data), 'pct', { width: 100, pinned: 'left', cellRenderer: (p) => inCell(chokerBadge(p.value)) });
+  if (c.pct) return numCol(c.label, (p) => c.get(p.data), c.kind, { width: 145, cellRenderer: (p) => kgPct(p.value, c.pct(p.data)) });
   if (c.kind === 'text') return { headerName: c.label, valueGetter: (p) => c.get(p.data) || '', minWidth: c.width || 140, ...(c.width ? { width: c.width } : {}), ...(c.flex ? { flex: 1, tooltipValueGetter: (p) => p.value } : {}) };
   if (c.kind === 'action') return { headerName: c.label, valueGetter: (p) => c.get(p.data), cellRenderer: (p) => actionBadge(p.data), minWidth: 130, width: 130 };
   return numCol(c.label, (p) => c.get(p.data), c.kind);
@@ -153,17 +177,20 @@ function entryTable(title, cols, rows, handlers, testId, total) {
     const v = c.get(r);
     if (c.kind === 'action') return h('td', {}, actionBadge(r));
     if (c.kind === 'text') return h('td', { class: c.flex ? '' : 'text-nowrap' }, v || '');
-    return h('td', { class: 'text-end text-nowrap' + (isZero(v) ? ' text-secondary' : '') }, show(c.kind, v));
+    if (c.kind === 'choker') return h('td', { class: 'text-end text-nowrap' }, chokerBadge(v));
+    return h('td', { class: 'text-end text-nowrap' + (isZero(v) ? ' text-secondary' : '') }, c.pct ? kgPct(v, c.pct(r)) : show(c.kind, v));
   };
   const body = rows.length === 0 ? h('div', { class: 'card-body text-secondary' }, 'Nothing entered.') : h('div', { class: 'table-responsive' },
     h('table', { class: 'table table-sm table-vcenter card-table' },
       h('thead', {}, h('tr', {}, cols.map((c) => h('th', { class: c.kind === 'text' || c.kind === 'action' ? '' : 'text-end' }, c.label)), h('th', { class: 'w-1' }))),
-      h('tbody', {}, rows.map((r) => h('tr', {}, cols.map((c) => cell(c, r)), h('td', {}, actionButtons(r, handlers)))),
-        total && rows.length > 1 && h('tr', { class: 'fw-bold' }, cols.map((c, i) => (i === 0 ? h('td', {}, 'Total') : cell(c, total))), h('td')))));
+      h('tbody', {}, rows.map((r) => h('tr', { class: redLine(r) ? 'table-danger' : null, 'data-choker-over': redLine(r) ? '' : null }, cols.map((c) => cell(c, r)), h('td', {}, actionButtons(r, handlers)))),
+        total && rows.length > 1 && h('tr', { class: 'fw-bold' + (redLine(total) ? ' table-danger' : '') }, cols.map((c, i) => (i === 0 ? h('td', {}, 'Total') : cell(c, total))), h('td')))));
   return h('div', { class: 'card mb-3', 'data-testid': testId }, h('div', { class: 'card-header' }, h('h3', { class: 'card-title' }, title)), body);
 }
 
 const drawer = () => tabler.Offcanvas.getOrCreateInstance($('dayDrawer'));
+// A production line (an hour, an old whole day, a day of the By day table, a total) with Choker at or over the limit.
+const redLine = (r) => (r.choker_pct != null ? over(r.choker_pct) : Calc.PRODUCTION_TYPES.includes(r.type) || (r.isTotal && r.type === 'PRODUCTION') ? over(totals(r).chokerPct) : false);
 
 /**
  * The table card. handlers: { onEdit(row), onDelete(row) }. Returns { el, setRows(rows) }.
@@ -210,12 +237,14 @@ export function createEntriesGrid(handlers, { defaultMonth } = {}) {
 
   function columns() {
     if (view === 'day') {
-      const sum = (headerName, field, kind) => numCol(headerName, (p) => p.data[field], kind, { colId: field });
+      const sum = (headerName, field, kind, extra) => numCol(headerName, (p) => p.data[field], kind, { colId: field, ...extra });
+      // A product's kg in a day shows its % of the day's packed total (D-059).
+      const prod = (p) => { const col = Calc.productByLabel(p).col; return sum(p + ' kg', col, 'kg', { width: 145, cellRenderer: (x) => kgPct(x.value, pctOf(x.value, x.data.products_kg)) }); };
       return [
         dateCol,
         { headerName: 'Wheat bought', children: [sum('Bags', 'wheat_bags', 'n'), sum('Kg', 'wheat_kg', 'kg'), sum('Amount ₹', 'wheat_amount', 'rs')] },
         { headerName: 'Production', children: [sum('Wheat bags', 'prod_bags', 'n'), sum('Wheat kg', 'prod_kg', 'kg'),
-          ...products().map((p) => sum(p + ' kg', Calc.productByLabel(p).col, 'kg')), sum('Total products kg', 'products_kg', 'kg'), sum('Bags packed', 'packed_bags', 'n'),
+          ...products().map(prod), sum('Total products kg', 'products_kg', 'kg'), sum('Choker %', 'choker_pct', 'pct', { width: 100, pinned: 'left', cellRenderer: (x) => inCell(chokerBadge(x.value)) }), sum('Bags packed', 'packed_bags', 'n'),
           sum('Wastage kg', 'wastage_kg', 'kg'), sum('Recovery %', 'recovery_pct', 'pct'), sum('Hours', 'hours', 'n')] },
         { headerName: 'Empty bags', children: [sum('Sold', 'bags_sold', 'n'), sum('₹ from sales', 'bags_sold_amount', 'rs'), sum('Discarded', 'bags_discarded', 'n')] },
         { headerName: 'Gate passes', children: [sum('Passes', 'gp_passes', 'n'), sum('Bags', 'gp_bags', 'n'), sum('Kg', 'gp_kg', 'kg'), sum('Amount ₹', 'gp_amount', 'rs')] },
@@ -233,7 +262,7 @@ export function createEntriesGrid(handlers, { defaultMonth } = {}) {
   // A new grid for each view (its columns differ), as v1 did.
   function build() {
     grid?.destroy();
-    shownKey = products().join();
+    shownKey = buildKey();
     cols = entryCols(products());
     const { createGrid, themeQuartz, ModuleRegistry, AllCommunityModule } = agGrid;
     if (ModuleRegistry && AllCommunityModule) ModuleRegistry.registerModules([AllCommunityModule]);
@@ -245,7 +274,7 @@ export function createEntriesGrid(handlers, { defaultMonth } = {}) {
       columnDefs: columns(),
       defaultColDef: { sortable: true, filter: false, resizable: true, suppressHeaderMenuButton: true, suppressHeaderFilterButton: true },
       getRowId: (p) => (p.data.isTotal ? 'total' : view === 'day' ? 'd' + p.data.date : p.data.id || p.data.created_at + p.data.date),
-      getRowClass: (p) => (p.node.rowPinned ? 'fw-bold' : ''),
+      getRowClass: (p) => [p.node.rowPinned ? 'fw-bold' : '', (view === 'day' || view === 'PRODUCTION') && redLine(p.data) ? 'text-danger' : ''].join(' ').trim(),
       onRowClicked: view === 'day' ? (e) => { if (!e.node.rowPinned) openDrawer(e.data.date); } : undefined,
       domLayout: 'autoHeight',
       pagination: true,
@@ -268,9 +297,11 @@ export function createEntriesGrid(handlers, { defaultMonth } = {}) {
     clearBtn.disabled = !from.value && !to.value;
   }
 
+  // A new grid when the product columns or the Choker limit change (the red lines and badges are drawn once per row).
   let shownKey = '';
+  const buildKey = () => products().join() + '|' + Config.chokerLimit();
   function update() {
-    if (!grid || products().join() !== shownKey) { build(); return; }
+    if (!grid || buildKey() !== shownKey) { build(); return; }
     const d = data();
     grid.setGridOption('rowData', d.rowData);
     grid.setGridOption('pinnedBottomRowData', d.pinned);

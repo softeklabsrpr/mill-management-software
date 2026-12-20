@@ -8,6 +8,7 @@ self.PRECACHE = [
   "js/bags.js",
   "js/calc.js",
   "js/cards.js",
+  "js/config.js",
   "js/csv.js",
   "js/entries.js",
   "js/format.js",
