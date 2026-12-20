@@ -1,19 +1,21 @@
-// v2.1.0 in headless Chromium with a simulated folder (see helpers.js): the Gate pass page (save, checks, edit with
-// before -> after, Undo, a locked file and Try again, delete, print), product stock and its corrections, the new
-// products and shares, and an old (v2.0.1) month file keeping its rows. Made-up data only. Run: npm run e2e
+// In headless Chromium with a simulated folder (see helpers.js): the Gate pass page (save, checks, edit with
+// before -> after, Undo, a locked file and Try again, delete, print), product stock in kg and in bags of each size
+// and its corrections (v3: by bags), old product names, and an old (v2.0.1) month file keeping its rows.
+// Made-up data only. Run: npm run e2e
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import Calc from '../../js/calc.js';
 import Csv from '../../js/csv.js';
 import { LIVE, MONTH, TODAY, startSite, launch, open, read, list, shot, toastIs, clearToasts, openFolder } from './helpers.js';
 
-// Today: wheat 40 bags / 2000 kg; production 40 bags -> Atta 1500, Maida 200, Chokar 200.
+// Today: wheat 40 bags / 2000 kg; production at 08:00 of 40 bags -> Atta 30 × 50 kg (1500), Maida IST 4 × 50 kg (200),
+// Choker 8 × 25 kg (200).
 function seed() {
   const rows = [];
   let i = 0;
   for (const input of [
     { type: 'WHEAT_IN', date: TODAY, bags: '40', weight_kg: '2000', rate_per_kg: '25', party: 'Supplier A' },
-    { type: 'PRODUCTION', date: TODAY, bags: '40', weight_kg: '2000', atta_kg: '1500', maida_kg: '200', chokar_kg: '200' },
+    { type: 'PRODUCTION_HOUR', date: TODAY, hour: '08:00', bags: '40', weight_kg: '2000', 'bags.atta.50': '30', 'bags.maida.50': '4', 'bags.chokar.25': '8' },
   ]) {
     const { row, error } = Calc.buildEntry(input, rows);
     if (error) throw new Error(error);
@@ -70,7 +72,9 @@ test('gate pass: number suggested, live totals, inline checks, saves item lines 
   assert.equal(await f.getByTestId('gp-total-kg').textContent(), '1,180 kg');
   assert.equal(await f.getByTestId('gp-total-amount').textContent(), '₹30,000');
   assert.equal(await f.getByTestId('gp-kanta-diff').textContent(), '+20 kg');
-  await shot(page, 'v2.1-gatepass.png', { fullPage: true });
+  // Choker is in stock in 25 kg bags only: a warning per bag size, and it can still be saved.
+  await f.getByText('Only 0 bags of Choker 45 kg in stock; this pass sends 4.').waitFor();
+  await shot(page, 'v3-gatepass.png', { fullPage: true });
   await clearToasts(page);
   await f.getByRole('button', { name: 'Save gate pass' }).click();
   await toastIs(page, 'Saved');
@@ -80,7 +84,7 @@ test('gate pass: number suggested, live totals, inline checks, saves item lines 
   assert.ok(!/[^\r]\n/.test(csv), 'CRLF only');
   const lines = gpRows(csv);
   assert.deepEqual(lines.map((r) => [r.pass_no, r.product, r.bags, r.filling_kg, r.weight_kg, r.rate_per_bag, r.amount, r.party, r.vehicle, r.kanta_kg]),
-    [['1', 'Atta', '20', '50', '1000', '1500', '30000', 'Party A Traders', 'XX-01-AB-1234', '1200'], ['1', 'Chokar', '4', '45', '180', '', '', 'Party A Traders', 'XX-01-AB-1234', '1200']]);
+    [['1', 'Atta', '20', '50', '1000', '1500', '30000', 'Party A Traders', 'XX-01-AB-1234', '1200'], ['1', 'Choker', '4', '45', '180', '', '', 'Party A Traders', 'XX-01-AB-1234', '1200']], 'the old name Chokar is saved as Choker');
   assert.equal((await list(page, 'backups')).length, 1, 'one backup for the whole pass');
   assert.match(await read(page, 'log.csv'), /Product Atta; Bags 20;.*Gate pass no\. 1/);
 
@@ -88,7 +92,7 @@ test('gate pass: number suggested, live totals, inline checks, saves item lines 
   assert.equal(await f.getByLabel(/^Gate pass no/).inputValue(), '2');
   assert.equal(await f.getByLabel(/^Party name/).inputValue(), '');
   const row = page.getByTestId('gp-list').locator('tr[data-pass="1"]');
-  assert.match(await row.textContent(), /Party A Traders.*Atta 20, Chokar 4.*24.*1,180 kg.*₹30,000/);
+  assert.match(await row.textContent(), /Party A Traders.*Atta 20, Choker 4.*24.*1,180 kg.*₹30,000/);
 
   // A used number is refused.
   await f.getByLabel(/^Gate pass no/).fill('1');
@@ -103,10 +107,11 @@ test('gate pass: number suggested, live totals, inline checks, saves item lines 
   // Entries: the Today cards count the passes; product stock = made − sent out.
   await page.getByRole('tab', { name: 'Entries' }).click();
   assert.match(await page.getByTestId('card-gate-passes').textContent(), /2 passes.*26 bags · 1,280 kg · ₹33,400/);
-  assert.match(await page.getByTestId('card-product-stock').textContent(), /Atta 500.*Maida 100.*Chokar 20/);
+  assert.match(await page.getByTestId('card-product-stock').textContent(), /Maida IST 100.*Choker 20.*Atta 500/);
+  assert.equal(gpRows(await read(page, `${MONTH}.csv`)).at(-1).product, 'Maida IST');
   assert.equal(await page.locator(`[data-testid="entries-grid"] [row-id="d${TODAY}"] [col-id="gp_passes"]`).first().textContent(), '2');
   await clearToasts(page);
-  await shot(page, 'v2.1-entries.png', { fullPage: true });
+  await shot(page, 'v3-entries.png', { fullPage: true });
   assert.deepEqual(page.errors, []);
   await ctx.close();
 });
@@ -130,7 +135,7 @@ test('gate pass: edit shows before -> after and saves only after Yes; Undo puts 
   const txt = await changes.textContent();
   assert.match(txt, /PartyParty A TradersParty B Stores/);
   assert.match(txt, /Item 1: Bags2018/);
-  await shot(page, 'v2.1-gatepass-edit-confirm.png');
+  await shot(page, 'v3-gatepass-edit-confirm.png');
   await page.getByRole('button', { name: 'Go back' }).click();
   await page.locator('#confirmModal').waitFor({ state: 'hidden' });
   assert.equal(gpRows(await read(page, `${MONTH}.csv`))[0].bags, '20', 'nothing written before Yes');
@@ -186,7 +191,7 @@ test('gate pass: Print fills the slip (mill name from Settings, rates optional) 
   await page.evaluate(() => { window.__prints = 0; window.print = () => { window.__prints++; }; });
   await page.getByRole('tab', { name: 'Settings' }).click();
   await page.getByLabel('Mill name (printed at the top)').fill('Example Flour Mill');
-  await shot(page, 'v2.1-settings.png', { fullPage: true });
+  await shot(page, 'v3-settings.png', { fullPage: true });
   await page.getByRole('tab', { name: 'Gate pass' }).click();
   await fillPass(page, { items: [['Atta', '20', '50', '1500'], ['Maida', '4', '50', '1700']] });
   await form(page).getByLabel(/^Order no/).fill('77');
@@ -202,7 +207,7 @@ test('gate pass: Print fills the slip (mill name from Settings, rates optional) 
   await page.emulateMedia({ media: 'print' });
   assert.equal(await page.locator('.page').isVisible(), false);
   assert.equal(await slip.isVisible(), true);
-  await shot(page, 'v2.1-gatepass-print.png', { fullPage: true });
+  await shot(page, 'v3-gatepass-print.png', { fullPage: true });
   await page.emulateMedia({ media: 'screen' });
   await page.evaluate(() => dispatchEvent(new Event('afterprint')));
   assert.equal(await page.locator('.page').evaluate((e) => e.classList.contains('d-print-none')), false);
@@ -223,42 +228,45 @@ test('gate pass: Print fills the slip (mill name from Settings, rates optional) 
   await ctx.close();
 });
 
-test('product stock: a correction (opening stock) adds, a minus takes off; stock shows per product; the new products and shares', { skip: LIVE }, async () => {
+test('product stock: kg and bags of each size; a correction by bags adds, a minus takes off; a pass takes its size off', { skip: LIVE }, async () => {
   const { ctx, page } = await open(browser, site.url, seed());
   await openFolder(page);
   await page.getByRole('tab', { name: /product stock/i }).click();
   const stock = page.getByTestId('product-stock');
-  assert.equal(await stock.locator('[data-product="Atta"]').textContent(), '1,500 kg');
+  const line = (p) => stock.locator(`tr[data-product="${p}"]`);
+  assert.equal(await line('Atta').locator('td').nth(1).textContent(), '1,500 kg');
+  assert.equal(await line('Atta').locator('td').nth(2).textContent(), '50 kg × 30');
+  assert.equal(await line('Choker').locator('td').nth(2).textContent(), '25 kg × 8');
   const f = page.getByRole('form', { name: 'Product stock correction' });
   await f.getByRole('button', { name: /save stock correction/i }).click();
-  await f.getByText('Enter the kg of at least one product.').waitFor();
-  await f.getByLabel(/^Atta/).fill('250');
-  await f.getByLabel(/^Maida$/).fill('−50');
+  await f.getByText('Enter the bags of at least one product.').waitFor();
+  await f.getByLabel('Atta 10 kg bags').fill('25');
+  await f.getByLabel('Maida IST 50 kg bags').fill('−1');
   await f.getByLabel(/^Note/).fill('opening stock');
+  assert.equal(await f.locator('[data-testid="bag-grid"] tr[data-product="Maida IST"] [data-testid="line-kg"]').textContent(), '-50');
   await f.getByRole('button', { name: /save stock correction/i }).click();
   await toastIs(page, 'Saved');
-  assert.match(await read(page, `${MONTH}.csv`), /,STOCK_ADJUST,,,,,,,opening stock,.*,250,-50,0,0,0,/);
-  await stock.locator('[data-product="Atta"]', { hasText: '1,750 kg' }).waitFor();
-  assert.equal(await stock.locator('[data-product="Maida"]').textContent(), '150 kg');
+  const adj = Csv.parseMonth(await read(page, `${MONTH}.csv`)).find((r) => r.type === 'STOCK_ADJUST');
+  assert.deepEqual([adj.atta_kg, adj.maida_kg, adj.bags_by_size, adj.note], ['250', '-50', 'maida 50x-1; atta 10x25', 'opening stock']);
+  await line('Atta').locator('td', { hasText: '1,750 kg' }).waitFor();
+  assert.equal(await line('Atta').locator('td').nth(2).textContent(), '50 kg × 3010 kg × 25');
+  assert.equal(await line('Maida IST').locator('td').nth(1).textContent(), '150 kg');
+  assert.equal(await line('Maida IST').locator('td').nth(2).textContent(), '50 kg × 3');
   await clearToasts(page);
-  await shot(page, 'v2.1-product-stock.png', { fullPage: true });
 
-  // Production with Maida 2nd and Chokar fine: live shares; By day has their columns.
-  await page.getByRole('tab', { name: /production/i }).click();
-  const p = page.getByRole('form', { name: 'Production' });
-  await p.getByLabel(/^Wheat processed \(bags\)/).fill('10');
-  await p.getByLabel(/^Wheat processed \(kg\)/).fill('500');
-  await p.getByLabel(/^Atta/).fill('300');
-  await p.getByLabel('Maida 2nd').fill('100');
-  await p.getByLabel('Chokar fine').fill('100');
-  assert.equal(await p.getByTestId('live-shares').textContent(), 'Atta 60% · Maida 2nd 20% · Chokar fine 20%');
-  await p.getByRole('button', { name: /save production/i }).click();
+  // A gate pass of Atta 50 kg bags takes them off that size only.
+  await page.getByRole('tab', { name: 'Gate pass' }).click();
+  await fillPass(page, { items: [['Atta', '12', '50', '1500']] });
+  await form(page).getByRole('button', { name: 'Save gate pass' }).click();
   await toastIs(page, 'Saved');
-  await page.waitForFunction((d) => document.querySelector(`[row-id="d${d}"] [col-id="maida2_kg"]`)?.textContent === '100', TODAY);
-  assert.match(await page.getByTestId('card-products').textContent(), /Maida 2nd 100 \(4\.17%\)/);
-  // The day drawer lists the correction.
+  await page.getByRole('tab', { name: 'Entries' }).click();
+  await page.getByRole('tab', { name: /product stock/i }).click();
+  await line('Atta').locator('td', { hasText: '1,150 kg' }).waitFor();
+  assert.equal(await line('Atta').locator('td').nth(2).textContent(), '50 kg × 1810 kg × 25');
+  // The day drawer lists the correction and the bags packed by size.
   await page.getByRole('button', { name: `View ${TODAY}` }).click();
   await page.getByTestId('day-stock').getByText('opening stock').waitFor();
+  assert.match(await page.getByTestId('day-sizes').textContent(), /Atta.*50 kg × 30/);
   assert.deepEqual(page.errors, []);
   await ctx.close();
 });

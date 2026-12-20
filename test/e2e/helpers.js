@@ -19,7 +19,8 @@ const pad = (n) => String(n).padStart(2, '0');
 const d = new Date();
 export const TODAY = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const MONTH = TODAY.slice(0, 7);
-export const SAMPLE = readFileSync(join(repo, 'samples/2026-11.csv'), 'utf8');
+// A month file written by v2.1 (one production entry per day, old product names): every test folder starts with it.
+export const SAMPLE = readFileSync(join(repo, 'test/fixtures/v2.1-month-2026-11.csv'), 'utf8');
 
 const SITE = ['index.html', 'manifest.webmanifest', 'sw.js', 'precache.js', 'js', 'icons', 'vendor', 'samples'];
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.json': 'application/json', '.zip': 'application/zip' };

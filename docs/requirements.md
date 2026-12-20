@@ -19,10 +19,11 @@ screen to enter data and see daily and monthly totals.
 | Wheat received | date, supplier?, bag/pallet count, total weight, price | D-008 |
 | Wheat processed | date, bag/pallet count, weight | D-009 |
 | Product made | date, product (atta/maida/suji/...), weight, bag count? | D-009 |
+| Production by the hour (v3) | date, hour, wheat used kg / bags (optional), bags packed of each product (Maida IST, Maida 2nd, Suji, Suji 2nd, Choker, Choker Fine, Atta) and bag size; kg = bags × size; recovery % | D-053, D-054, D-056 |
 | Product sold | date, product, weight/bag count, selling price, buyer? | D-010 |
 | Empty bags sold | date, count, price? | D-011 |
 | Gate pass (goods leaving the mill) | number, date, party, order no., invoice no., vehicle, driver, broker, kanta weight, note; items: item, bags, filling kg/bag, rate ₹/bag (weight and amount worked out); printed slip | D-051 |
-| Product stock correction | date, kg per product (opening stock or a count, ±), note | D-052 |
+| Product stock correction | date, bags of each product and size (opening stock or a count, ±; v2: kg per product), note | D-052, D-057 |
 
 Fields marked `?` are not confirmed.
 

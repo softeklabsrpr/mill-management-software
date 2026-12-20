@@ -172,7 +172,7 @@ test('works offline after the first visit, and offers Update available when a ne
   await ctx.setOffline(true);
   await page.reload();
   await page.getByRole('button', { name: 'Choose data folder' }).waitFor();
-  assert.match(await page.locator('#appVersion').textContent(), /^v2\./);
+  assert.match(await page.locator('#appVersion').textContent(), /^v3\./);
   assert.ok(await page.evaluate(() => getComputedStyle(document.querySelector('.navbar')).display !== 'inline'), 'Tabler CSS loaded offline');
   // The app also works offline.
   await openFolder(page);

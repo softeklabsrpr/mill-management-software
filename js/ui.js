@@ -59,6 +59,43 @@ export function confirmModal({ title, body, ok, cancel = 'Cancel', danger = fals
   });
 }
 
+// ---------- saving, shared by the entry forms and the gate pass page ----------
+// Before an edit is saved: nothing changed -> a note and null; else the before -> after box, true for Yes.
+export async function confirmEdit(changes, intro, what = 'entry') {
+  if (!changes.length) {
+    toast({ kind: 'info', title: 'Nothing changed', message: `The ${what} is the same as before.` });
+    return null;
+  }
+  return confirmModal({ title: 'Save these changes?', body: [h('div', {}, intro), changeTable(changes)], ok: 'Yes, save changes', cancel: 'Go back' });
+}
+
+/**
+ * Run a save (call() -> { ok, error, warning, ... }) with the button spinning. A failed save keeps what was typed
+ * (the caller leaves the form as it is) and offers Try again, which runs the same save. onOk(res) after a save.
+ */
+export async function saveWithRetry(button, call, onOk) {
+  if (button.classList.contains('btn-loading')) return;
+  button.classList.add('btn-loading');
+  hideToast('save-failed');
+  try {
+    const res = await call();
+    if (!res.ok) {
+      toast({ kind: 'danger', id: 'save-failed', title: 'Not saved', message: res.error, sticky: true, actions: [{ label: 'Try again', onClick: () => saveWithRetry(button, call, onOk) }] });
+      return;
+    }
+    if (res.warning) toast({ kind: 'warning', title: 'Note', message: res.warning, sticky: true });
+    await onOk(res);
+  } finally {
+    button.classList.remove('btn-loading');
+  }
+}
+
+// On a failed check: show the errors and put the cursor in the first wrong field.
+export function focusFirstError(form) {
+  const bad = form.querySelector('.is-invalid');
+  if (bad) bad.focus();
+}
+
 // "What will change" in an edit: one row per field, before -> after.
 export function changeTable(changes) {
   return h('table', { class: 'table table-sm table-vcenter mt-3 mb-0', 'data-testid': 'change-list' },

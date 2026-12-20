@@ -2,7 +2,7 @@
 // the samples script and the tests all share it. Same format as v1 and the desktop app wrote:
 // UTF-8 with a BOM (so Excel shows ₹ and Hindi names), CRLF line ends, columns in COLUMNS order.
 import Papa from './papa.js';
-import { COLUMNS } from './calc.js';
+import { COLUMNS } from './rows.js';
 
 // Every row gets every known column as a string, even if the file was edited by hand.
 // The BOM we write (and that Excel itself may add) is stripped; CRLF and LF both read fine.

@@ -5,8 +5,8 @@
 // A failed save keeps the pass in the form and offers Try again. Print makes a slip with window.print().
 import Calc from './calc.js';
 import { api } from './api.js';
-import { $, h, icon, toast, hideToast, confirmModal, changeTable } from './ui.js';
-import { clean } from './forms.js';
+import { $, h, icon, toast, confirmEdit, saveWithRetry, focusFirstError } from './ui.js';
+import { clean, field } from './forms.js';
 import { dayLabel, enterToNext, fmt, kg, rs, today } from './format.js';
 
 const HEAD = [
@@ -29,7 +29,7 @@ function suggestions(rows, field) {
   const seen = new Map();
   for (const r of rows) if (r.type === 'GATE_PASS' && r[field]) seen.set(r[field].toLowerCase(), r[field]);
   const out = [...seen.values()].sort((a, b) => a.localeCompare(b));
-  return field === 'product' ? [...Calc.PRODUCTS, ...out.filter((x) => !Calc.productOf(x))] : out;
+  return field === 'product' ? [...Calc.ACTIVE.map((p) => p.label), ...out.filter((x) => !Calc.productOf(x))] : out;
 }
 
 // ---------- printing ----------
@@ -78,22 +78,16 @@ export function printPass(pass) {
 }
 
 // ---------- the form ----------
-function makeField(name, label, { required, type = 'text', col, list } = {}) {
-  const id = 'gp-' + name;
-  const input = h('input', { class: 'form-control', id, name, type, autocomplete: 'off', list: list ? 'gp-list-' + list : null, inputmode: ['pass_no', 'kanta_kg'].includes(name) ? 'decimal' : null });
-  const fb = h('div', { class: 'invalid-feedback' });
-  const hint = h('small', { class: 'form-hint', hidden: true });
-  return { input, fb, hint, el: h('div', { class: col + ' mb-3' }, h('label', { class: 'form-label' + (required ? ' required' : ''), for: id }, label), input, fb, hint) };
-}
-
 /**
  * ctx: { rows() -> all saved rows, onSaved(), onDelete(pass), onPrint(pass) }.
  * Returns { el, refresh(), edit(pass), stopEditing(), editing }.
  */
 export function createGatePassPage(ctx) {
-  const fields = Object.fromEntries(HEAD.map(([n, l, o]) => [n, makeField(n, l, o)]));
+  const fields = Object.fromEntries(HEAD.map(([n, label, o]) => [n, field(n, { label, ...o, list: o.list && 'gp-list-' + o.list })]));
   const lists = Object.fromEntries(LISTS.map((l) => [l, h('datalist', { id: 'gp-list-' + l })]));
-  let editing = null, showErrors = false, saving = false, lines = [];
+  // Each product's bag sizes, suggested in the Filling box once the item is a product.
+  const sizeLists = Calc.ACTIVE.map((p) => h('datalist', { id: 'gp-sizes-' + Calc.keyOf(p) }, p.sizes.map((s) => h('option', { value: String(s) }))));
+  let editing = null, showErrors = false, lines = [];
 
   const itemsBody = h('tbody');
   const itemsErr = h('div', { class: 'text-danger mb-2', role: 'alert', hidden: true });
@@ -121,7 +115,7 @@ export function createGatePassPage(ctx) {
     warn,
     h('div', { class: 'row' }, fields.note.el),
     h('div', { class: 'd-flex justify-content-end gap-2' }, cancelBtn, saveBtn),
-    ...Object.values(lists));
+    ...Object.values(lists), ...sizeLists);
   enterToNext(form);
 
   function addLine(v = {}) {
@@ -154,6 +148,8 @@ export function createGatePassPage(ctx) {
     for (const [n, f] of Object.entries(fields)) { const e = err(n); f.input.classList.toggle('is-invalid', !!e); f.fb.textContent = e || ''; }
     lines.forEach((l, i) => {
       for (const k of Object.keys(l.fbs)) { const e = err(`items.${i}.${k}`); l[k].classList.toggle('is-invalid', !!e); l.fbs[k].textContent = e || ''; }
+      const p = Calc.productOf(l.product.value);
+      l.filling_kg.setAttribute('list', p && Calc.productByLabel(p).sizes.length ? 'gp-sizes-' + Calc.keyOf(Calc.productByLabel(p)) : '');
       const bags = Number(clean('bags', l.bags.value)) || 0, fill = Number(clean('filling_kg', l.filling_kg.value)) || 0, rate = clean('rate_per_bag', l.rate_per_bag.value);
       l.weight.textContent = bags && fill ? kg(Calc.round2(bags * fill)) : '–';
       l.amount.textContent = bags && rate !== '' && Number(rate) >= 0 ? rs(Calc.round2(bags * Number(rate))) : '–';
@@ -165,7 +161,7 @@ export function createGatePassPage(ctx) {
     const d = kanta === '' || !Number.isFinite(Number(kanta)) ? null : Calc.round2(Number(kanta) - c.totals.kg);
     tKanta.textContent = d == null ? '–' : (d > 0 ? '+' : '') + kg(d);
     warn.hidden = !c.warnings.length;
-    warn.replaceChildren(h('h4', { class: 'alert-title' }, 'Check the stock'), ...c.warnings.map((w) => h('div', {}, w)), h('div', {}, 'You can still save (for example stock from before you used this app: add it under Entries > Product stock).'));
+    warn.replaceChildren(h('h4', { class: 'alert-title' }, 'Check the stock'), ...c.warnings.map((w) => h('div', {}, w)), h('div', {}, 'You can still save (for example stock from before you used this app: count it in under Entries > Product stock).'));
     return c;
   }
 
@@ -211,50 +207,24 @@ export function createGatePassPage(ctx) {
   form.addEventListener('input', render);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (saving) return;
     const c = render();
-    if (c.error) {
-      showErrors = true;
-      render();
-      const bad = form.querySelector('.is-invalid');
-      if (bad) bad.focus();
-      return;
-    }
+    if (c.error) { showErrors = true; render(); focusFirstError(form); return; }
     const input = values();
-    if (!editing) { await save(input); return; }
-    const changes = passChanges(editing, c.rows);
-    if (!changes.length) { toast({ kind: 'info', title: 'Nothing changed', message: 'The gate pass is the same as before.' }); stopEditing(); return; }
-    const yes = await confirmModal({
-      title: 'Save these changes?',
-      body: [h('div', {}, `Gate pass ${editing.pass_no} from ${editing.date}. Check each change before you save.`), changeTable(changes)],
-      ok: 'Yes, save changes', cancel: 'Go back',
-    });
-    if (yes) await save(input);
-  });
-
-  async function save(input) {
     const was = editing;
-    saving = true;
-    saveBtn.classList.add('btn-loading');
-    hideToast('save-failed');
-    try {
-      const res = await api.saveGatePass(input, was ? { date: was.date, pass_no: was.pass_no } : undefined);
-      if (!res.ok) {
-        toast({ kind: 'danger', id: 'save-failed', title: 'Not saved', message: res.error, sticky: true, actions: [{ label: 'Try again', onClick: () => save(input) }] });
-        return;
-      }
+    if (was) {
+      const yes = await confirmEdit(passChanges(was, c.rows), `Gate pass ${was.pass_no} from ${was.date}. Check each change before you save.`, 'gate pass');
+      if (yes === null) { stopEditing(); return; }
+      if (!yes) return;
+    }
+    await saveWithRetry(saveBtn, () => api.saveGatePass(input, was ? { date: was.date, pass_no: was.pass_no } : undefined), async (res) => {
       const pass = Calc.gatePasses(res.rows)[0];
       toast({ kind: 'success', title: was ? 'Changes saved' : 'Saved', message: `Gate pass ${pass.pass_no}: ${pass.party}, ${fmt(pass.bags)} bags, ${kg(pass.kg)}`, actions: [{ label: 'Print', onClick: () => ctx.onPrint(pass) }] });
-      if (res.warning) toast({ kind: 'warning', title: 'Note', message: res.warning, sticky: true });
       editing = null;
       await ctx.onSaved();
       load(null, !was);
       fields.party.input.focus();
-    } finally {
-      saving = false;
-      saveBtn.classList.remove('btn-loading');
-    }
-  }
+    });
+  });
 
   // The passes of this month and last month.
   const listBody = h('div');
@@ -282,7 +252,7 @@ export function createGatePassPage(ctx) {
   function refresh() {
     const rows = ctx.rows();
     for (const l of LISTS) lists[l].replaceChildren(...suggestions(rows, l).map((v) => h('option', { value: v })));
-    if (!editing && !saving) {
+    if (!editing && !saveBtn.classList.contains('btn-loading')) {
       // Keep a number the user typed; move the suggested one on when the data changed (a folder opened) or it is taken now.
       const v = fields.pass_no.input.value;
       const taken = rows.some((r) => r.type === 'GATE_PASS' && r.pass_no === v);

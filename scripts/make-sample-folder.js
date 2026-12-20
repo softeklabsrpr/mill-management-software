@@ -1,5 +1,6 @@
-// Builds the "Try with sample data" folder: about two months of a MADE-UP mill (2026-10-20 to 2026-12-19).
-// Every name, vehicle, rate and weight here is invented. Never put real data in it.
+// Builds the "Try with sample data" folder: about two months of a MADE-UP mill (2026-10-21 to 2026-12-20), with
+// production entered by the hour in bags of each size (v3). Every name, vehicle, rate and weight here is invented.
+// Never put real data in it.
 // The rows are made by the app's own rules (Calc.buildEntry, Calc.buildGatePass) and written by its own CSV
 // writer; the last day goes through the app's own store (js/store.js), so backups/ and log.csv are real ones.
 // Writes samples/sample-folder.json (what the app copies into the browser) and samples/mill-sample-data.zip.
@@ -14,10 +15,10 @@ import Csv from '../js/csv.js';
 import { createStore } from '../js/store.js';
 import { FakeDir } from '../test/fake-fs.js';
 
-const FIRST = '2026-10-20', LAST = '2026-12-19';
+const FIRST = '2026-10-21', LAST = '2026-12-20';
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-let seed = 20261219;
+let seed = 20261220;
 const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
 const int = (a, b) => a + Math.floor(rand() * (b - a + 1));
 const pick = (a) => a[Math.floor(rand() * a.length)];
@@ -33,25 +34,59 @@ const PARTIES = ['Annapurna Kirana', 'City Bakers', 'Gupta General Store', 'Hote
 const VEHICLES = ['XX-01-AB-1234', 'XX-02-CD-5678', 'XX-03-EF-2468', 'XX-04-GH-1357', 'XX-05-JK-9090'];
 const DRIVERS = ['Ramesh', 'Mohan', 'Iqbal', 'Gurpreet'];
 const BROKERS = ['Sharma Dalal', 'Jain Dalal', ''];
-// What a party buys: [item, filling kg per bag, rate per bag ₹]. Made-up rates.
-const GOODS = {
-  Atta: [[50, 1480], [25, 760], [10, 320]], Maida: [[50, 1650]], 'Maida 2nd': [[50, 1380]], Suji: [[50, 1820], [25, 930]],
-  Dalia: [[25, 880]], Chokar: [[40, 860]], 'Chokar fine': [[40, 920]],
-};
-// Made-up yields (share of wheat processed); the rest is wastage.
-const YIELD = { atta_kg: 0.40, maida_kg: 0.22, maida2_kg: 0.10, suji_kg: 0.06, dalia_kg: 0.02, chokar_kg: 0.12, chokar_fine_kg: 0.06 };
+// Made-up yields (share of the wheat used) and rates (₹ per kg, for the gate pass rate per bag). The rest is wastage.
+const YIELD = { 'Maida IST': 0.40, 'Maida 2nd': 0.18, Suji: 0.06, 'Suji 2nd': 0.02, Choker: 0.16, 'Choker Fine': 0.10, Atta: 0.04 };
+const RATE = { 'Maida IST': 33, 'Maida 2nd': 27.5, Suji: 36, 'Suji 2nd': 30, Choker: 21.5, 'Choker Fine': 23, Atta: 30 };
 
 const dates = [];
 for (let d = new Date(FIRST + 'T00:00:00Z'); d.toISOString().slice(0, 10) <= LAST; d.setUTCDate(d.getUTCDate() + 1)) dates.push(d.toISOString().slice(0, 10));
 const offDays = new Set(['2026-11-01', '2026-11-08', '2026-11-22', '2026-12-06']); // maintenance / Sunday off: no production
 
-let passNo = 500;
-// The inputs for one day, given every row saved before it.
+// Bags of each size for `kg` of a product: mostly the product's first sizes, sometimes a few of another, then the
+// rest in its smallest bags. Always rounded down, so the bags never weigh more than `kg` (recovery stays under 100%);
+// returns the kg left over, which is packed in the next hour.
+function bagsFor(p, kg, input) {
+  const sizes = Calc.productByLabel(p).sizes;
+  const counts = {};
+  let left = kg;
+  const main = sizes[rand() < 0.75 ? 0 : 1];
+  for (const s of [...sizes.filter((x) => x !== main).slice(0, int(0, 2)).filter(() => rand() < 0.4), main]) {
+    const n = s === main ? Math.floor(left / s) : Math.min(Math.floor(left / s), int(1, Math.max(1, Math.floor(left / s / 4))));
+    if (n > 0) { counts[s] = (counts[s] || 0) + n; left -= n * s; }
+  }
+  const small = Math.min(...sizes);
+  if (Math.floor(left / small) > 0) counts[small] = (counts[small] || 0) + Math.floor(left / small);
+  for (const [s, n] of Object.entries(counts)) input[Calc.bagField(Calc.productByLabel(p), Number(s))] = String(n);
+  return left - Math.floor(left / small) * small;
+}
+
+// The hours of one production day: a 12-14 hour shift from 06:00 or 07:00. Wheat is entered once at the first hour
+// on most days (one total for the shift, as the mill's SUM UP sheet has it), every hour on the others.
+function hourInputs(date, wheatBags) {
+  const start = int(6, 7), hours = int(12, 14);
+  const perHour = Array.from({ length: hours }, () => 0);
+  for (let i = 0; i < wheatBags; i++) perHour[i % hours]++;
+  const once = date !== LAST && rand() < 0.6;
+  const carry = {};
+  return perHour.map((bags, i) => {
+    const kg = bags * 50;
+    const input = { type: 'PRODUCTION_HOUR', date, hour: Calc.hourValue(start + i), note: i === 4 && rand() < 0.15 ? 'Power cut 15 min' : '' };
+    if (!once) Object.assign(input, { bags: String(bags), weight_kg: String(kg) });
+    else if (i === 0) Object.assign(input, { bags: String(wheatBags), weight_kg: String(wheatBags * 50), note: 'Wheat for the shift' });
+    for (const [p, y] of Object.entries(YIELD)) carry[p] = bagsFor(p, (carry[p] || 0) + kg * y * (0.95 + rand() * 0.06), input);
+    return input;
+  });
+}
+
 function dayInputs(date, all, first) {
   const out = [];
   if (first) {
     out.push({ type: 'WHEAT_IN', date, bags: '600', weight_kg: '30120', price_by: 'rate', rate_per_kg: '26.40', party: SUPPLIERS[0], note: 'Opening lot' });
-    out.push({ type: 'STOCK_ADJUST', date, atta_kg: '6500', maida_kg: '3200', maida2_kg: '1500', suji_kg: '900', dalia_kg: '300', chokar_kg: '2400', chokar_fine_kg: '1100', note: 'Opening stock, counted' });
+    out.push({
+      type: 'STOCK_ADJUST', date, note: 'Opening stock, counted',
+      'bags.maida.50': '60', 'bags.maida.44': '12', 'bags.maida2.50': '30', 'bags.suji.50': '18', 'bags.suji2.50': '6',
+      'bags.chokar.45': '40', 'bags.chokar.25': '20', 'bags.chokar_fine.48': '22', 'bags.atta.50': '14', 'bags.atta.10': '30',
+    });
   }
   for (let i = 0, n = int(0, 2); i < n; i++) {
     const bags = int(90, 170);
@@ -61,15 +96,8 @@ function dayInputs(date, all, first) {
       : { type: 'WHEAT_IN', date, bags: String(bags), weight_kg: String(w), price_by: 'total', amount: String(round(w * 26.5, 10)), party: pick(SUPPLIERS), note: 'Lump sum' });
   }
   if (!offDays.has(date)) {
-    const stock = Calc.wheatStock(all);
-    const bags = Math.min(int(110, 150), stock.bags);
-    if (bags > 0) {
-      const w = bags * 50;
-      const p = Object.fromEntries(Object.entries(YIELD).map(([c, y]) => [c, String(round(w * y * (0.95 + rand() * 0.1), 5))]));
-      const total = Object.values(p).reduce((t, v) => t + Number(v), 0);
-      if (total > w) p.atta_kg = String(Number(p.atta_kg) - (total - w) - 50);
-      out.push({ type: 'PRODUCTION', date, bags: String(bags), weight_kg: String(w), ...p, note: rand() < 0.1 ? 'Power cut 1 hour' : '' });
-    }
+    const bags = Math.min(int(110, 150), Calc.wheatStock([...all, ...out.map((i) => Calc.buildEntry(i, all).row).filter(Boolean)]).bags);
+    if (bags > 20) out.push(...hourInputs(date, bags));
   }
   return out;
 }
@@ -87,16 +115,16 @@ function bagsInputs(date, all) {
   return out;
 }
 
-// A gate pass sending what is in stock: 2-5 item lines, a truck load of about 5-12 t.
+// A gate pass sending bags that are in stock: 2-5 lines of a product and bag size, a truck load of about 5-12 t.
+let passNo = 500;
 function passInput(date, all) {
-  const stock = Calc.productStock(all);
-  const items = [];
-  const names = ['Atta', ...(rand() < 0.7 && stock.Maida > 2000 ? ['Maida'] : []), ...Object.keys(GOODS).filter((p) => p !== 'Atta' && p !== 'Maida' && stock[p] > 600).sort(() => rand() - 0.5).slice(0, int(1, 4))];
-  for (const p of names) {
-    const [filling, rate] = pick(GOODS[p]);
-    const bags = Math.min(p === 'Atta' ? int(80, 200) : p === 'Maida' ? int(40, 120) : int(15, 70), Math.floor((stock[p] * (p === 'Atta' ? 0.8 : 0.5)) / filling));
-    if (bags > 0) items.push({ product: p, bags: String(bags), filling_kg: String(filling), rate_per_bag: String(rate) });
-  }
+  const stock = Calc.bagStock(all);
+  const lines = Object.entries(stock).flatMap(([p, sizes]) => Object.entries(sizes).filter(([, n]) => n >= 10).map(([s, n]) => ({ p, s: Number(s), n })));
+  lines.sort((a, b) => b.n * b.s - a.n * a.s);
+  const items = [lines[0], ...lines.slice(1).sort(() => rand() - 0.5).slice(0, int(1, 4))].filter(Boolean).map(({ p, s, n }) => {
+    const bags = Math.max(1, Math.floor(n * (0.4 + rand() * 0.4)));
+    return { product: p, bags: String(bags), filling_kg: String(s), rate_per_bag: String(round(RATE[p] * s, 10)) };
+  });
   if (rand() < 0.15) items.push({ product: 'PP bardana (empty bags)', bags: String(int(50, 100)), filling_kg: '0.1', rate_per_bag: '10' });
   if (!items.length) return null;
   const kg = items.reduce((t, i) => t + Number(i.bags) * Number(i.filling_kg), 0);
@@ -109,7 +137,7 @@ function passInput(date, all) {
   };
 }
 
-const at = (date, k) => `${date}T${String(6 + Math.min(k, 14)).padStart(2, '0')}:${String(int(0, 59)).padStart(2, '0')}:00.000Z`;
+const at = (date, k) => `${date}T${String(5 + Math.floor(k / 3)).padStart(2, '0')}:${String((k % 3) * 20 + int(0, 19)).padStart(2, '0')}:00.000Z`;
 
 // 1. Every day but the last: rows built by the app's rules, written with its CSV writer.
 const all = [];
@@ -120,32 +148,37 @@ for (const date of dates.slice(0, -1)) {
   const run = (input) => { const { row, error } = Calc.buildEntry(input, all); if (error) throw new Error(`${date} ${input.type}: ${error}`); keep(row, date, k++); };
   dayInputs(date, all, date === FIRST).forEach(run);
   bagsInputs(date, all).forEach(run);
-  if (date === '2026-11-30') run({ type: 'STOCK_ADJUST', date, chokar_kg: '-35', suji_kg: '-12', note: 'Month-end count' });
-  if (!offDays.has(date) && rand() < 0.75) {
+  if (date === '2026-11-30') run({ type: 'STOCK_ADJUST', date, 'bags.chokar.45': '-2', 'bags.suji.50': '-1', note: 'Month-end count' });
+  for (let i = 0, n = offDays.has(date) ? 0 : int(1, 2); i < n; i++) {
     const input = passInput(date, all);
-    if (input) {
-      const { rows, error } = Calc.buildGatePass(input, all);
-      if (error) throw new Error(`${date} gate pass: ${error}`);
-      const t = at(date, k++);
-      for (const r of rows) { r.id = uuid(); r.created_at = t; all.push(r); }
-      passes++;
-    }
+    if (!input) continue;
+    const { rows, error } = Calc.buildGatePass(input, all);
+    if (error) throw new Error(`${date} gate pass: ${error}`);
+    const t = at(date, k++);
+    for (const r of rows) { r.id = uuid(); r.created_at = t; all.push(r); }
+    passes++;
   }
 }
+// The last day so far (the shift is running): its first hours are already in the file; the rest goes through the store.
+const lastDay = dayInputs(LAST, all, false).filter((i) => i.type !== 'PRODUCTION_HOUR' || Calc.hourIndex(i.hour) < 12);
+const viaStore = lastDay.filter((i) => i.type === 'PRODUCTION_HOUR').slice(-2);
+lastDay.filter((i) => !viaStore.includes(i)).forEach((input, k) => { const { row, error } = Calc.buildEntry(input, all); if (error) throw new Error(`${LAST}: ${error}`); keep(row, LAST, k); });
 const dir = new FakeDir('Mill sample data');
 for (const ym of [...new Set(all.map((r) => Calc.monthOf(r.date)))]) dir.put(ym + '.csv', Csv.toCsv(all.filter((r) => Calc.monthOf(r.date) === ym)));
 
-// 2. The last day through the app's own store: real backups/ and log.csv lines, one edit and one delete.
-let clock = new Date(LAST + 'T05:30:00');
+// 2. Then through the app's own store: real backups/ and log.csv lines, a gate pass, one edit and one delete.
+let clock = new Date(LAST + 'T11:40:00');
 const store = createStore(dir, { now: () => (clock = new Date(clock.getTime() + 7 * 60000)) });
 globalThis.crypto.randomUUID = uuid;
 const saved = [];
-for (const input of [...dayInputs(LAST, await (await store.load()).rows, false), { type: 'WHEAT_IN', date: LAST, bags: '120', weight_kg: '6010', price_by: 'rate', rate_per_kg: '26.10', party: SUPPLIERS[1] }]) saved.push(await store.add(input));
-for (let i = 0; i < 2; i++) { const input = passInput(LAST, (await store.load()).rows); if (input) { await store.saveGatePass(input); passes++; } }
-for (const input of bagsInputs(LAST, (await store.load()).rows)) await store.add(input);
-// The last wheat entry's rate was typed wrong and fixed; a discarded-bags entry was added by mistake and deleted.
-const wheat = saved.at(-1);
-await store.update(LAST, wheat.id, { ...Calc.inputFromRow(wheat), price_by: 'rate', rate_per_kg: '26.40' });
+for (const input of viaStore) saved.push(await store.add(input));
+const input = passInput(LAST, (await store.load()).rows);
+if (input) { await store.saveGatePass(input); passes++; }
+// An hour's Choker count was typed wrong and fixed; a discarded-bags entry was added by mistake and deleted.
+const hour = saved.at(-1);
+const fix = Calc.inputFromRow(hour);
+fix['bags.chokar.45'] = String(Number(fix['bags.chokar.45'] || 0) + 1);
+await store.update(LAST, hour.id, fix);
 const wrong = await store.add({ type: 'EMPTY_BAGS_DISCARDED', date: LAST, bags: '2', note: 'Entered by mistake' });
 await store.remove(LAST, wrong.id);
 
@@ -164,4 +197,6 @@ rmSync(zip, { force: true });
 execFileSync('zip', ['-qrX', zip, 'Mill sample data'], { cwd: tmp });
 rmSync(tmp, { recursive: true, force: true });
 const count = (t) => rows.filter((r) => r.type === t).length;
-console.log(`${Object.keys(files).length} files, ${rows.length} rows: ${count('WHEAT_IN')} wheat bought, ${count('PRODUCTION')} production, ${count('EMPTY_BAGS_SOLD')} bags sold, ${count('EMPTY_BAGS_DISCARDED')} discarded, ${count('STOCK_ADJUST')} stock corrections, ${passes} gate passes (${count('GATE_PASS')} item lines)`);
+const s = Calc.summarize(rows);
+console.log(`${Object.keys(files).length} files, ${rows.length} rows: ${count('WHEAT_IN')} wheat bought, ${count('PRODUCTION_HOUR')} production hours, ${count('EMPTY_BAGS_SOLD')} bags sold, ${count('EMPTY_BAGS_DISCARDED')} discarded, ${count('STOCK_ADJUST')} stock corrections, ${passes} gate passes (${count('GATE_PASS')} item lines)`);
+console.log(`wheat used ${s.processed.kg} kg, packed ${s.produced.totalKg} kg in ${s.produced.bags} bags, recovery ${s.recoveryPct}%; wheat stock`, Calc.wheatStock(rows), 'empty bags', Calc.bagsInHand(rows), 'product stock', Calc.productStock(rows));

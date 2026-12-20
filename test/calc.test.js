@@ -4,8 +4,11 @@ import Calc from '../js/calc.js';
 
 // Build a saved row the way the app does (checks run against the rows saved so far).
 let seq = 0;
+// A v2 whole-day PRODUCTION row (no longer entered, still read and counted) is made as v2 wrote it.
+const v2Production = (input) => ({ ...Calc.emptyRow(input), bags: input.bags, weight_kg: input.weight_kg,
+  ...Object.fromEntries(['atta_kg', 'maida_kg', 'maida2_kg', 'suji_kg', 'dalia_kg', 'chokar_kg', 'chokar_fine_kg'].map((c) => [c, String(Number(input[c] || 0))])) });
 function entry(input, allRows = []) {
-  const { row, error } = Calc.buildEntry(input, allRows);
+  const { row, error } = input.type === 'PRODUCTION' ? { row: v2Production(input) } : Calc.buildEntry(input, allRows);
   if (error) throw new Error(error);
   seq++;
   return { ...row, id: 'id' + seq, created_at: '2026-12-05T00:00:' + String(seq % 60).padStart(2, '0') + '.000Z' };
@@ -59,39 +62,74 @@ test('date and type are checked; product sales are turned off', () => {
   assert.match(Calc.buildEntry({ type: 'SOLD', date: D, product: 'Atta', weight_kg: '1', rate_per_kg: '1' }).error, /turned off/);
 });
 
-test('production: one row with processed bags/kg and kg of each product', () => {
-  const stock = ledger([wheat({ bags: '20', weight_kg: '1000' })]);
-  const r = entry(prod({ maida_kg: '20.5', suji_kg: '', dalia_kg: '0' }), stock);
-  assert.equal(r.type, 'PRODUCTION');
-  assert.deepEqual([r.bags, r.weight_kg, r.atta_kg, r.maida_kg, r.suji_kg, r.dalia_kg, r.chokar_kg], ['8', '400', '300', '20.5', '0', '0', '60']);
-  assert.equal(r.amount, '');
-  assert.equal(r.rate_per_kg, '');
-  assert.deepEqual(Calc.productionTotals(r), { productsKg: 380.5, wastageKg: 19.5, yieldPct: 95.13 });
-  assert.deepEqual(Calc.buildEntry(prod(), stock).warnings, []);
+const hour = (x) => ({ type: 'PRODUCTION_HOUR', date: D, hour: '06:00', weight_kg: '5000', 'bags.maida.50': '40', 'bags.atta.25': '20', 'bags.chokar.45': '10', ...x });
+
+test('production by the hour: kg = Σ bags × kg per bag; recovery = packed kg ÷ wheat kg (the prototype\'s example)', () => {
+  const stock = ledger([wheat({ bags: '200', weight_kg: '10000' })]);
+  const r = entry(hour(), stock);
+  assert.equal(r.type, 'PRODUCTION_HOUR');
+  assert.deepEqual([r.hour, r.bags, r.weight_kg, r.maida_kg, r.atta_kg, r.chokar_kg, r.suji2_kg, r.dalia_kg], ['06:00', '', '5000', '2000', '500', '450', '0', '']);
+  assert.equal(r.bags_by_size, 'maida 50x40; chokar 45x10; atta 25x20');
+  assert.deepEqual(Calc.productionTotals(r), { productsKg: 2950, bags: 70, wastageKg: 2050, recoveryPct: 59 });
+  assert.deepEqual(Calc.buildEntry(hour(), stock).warnings, []);
+  // Several sizes of one product add up; the form's "1,000" style numbers are cleaned before this.
+  const two = entry(hour({ 'bags.maida.50': '3', 'bags.maida.44': '2', 'bags.maida.33': '1', 'bags.atta.25': '', 'bags.chokar.45': '' }), stock);
+  assert.equal(two.maida_kg, '271');
+  assert.deepEqual(Calc.parseBags(two.bags_by_size), { 'Maida IST': { 50: 3, 44: 2, 33: 1 } });
 });
 
-test('production: rejects zero/negative wheat and products, and needs one product', () => {
-  for (const bags of ['0', '-1', '1.5', '']) assert.ok(err(prod({ bags })).bags, `bags=${bags}`);
-  for (const weight_kg of ['0', '-5', '']) assert.ok(err(prod({ weight_kg })).weight_kg, `kg=${weight_kg}`);
-  assert.match(err(prod({ maida_kg: '-1' })).maida_kg, /0 or more/);
-  assert.match(err(prod({ atta_kg: '', chokar_kg: '0' })).products, /at least one/);
+test('production by the hour: wheat is optional; with no wheat, recovery and wastage are not worked out', () => {
+  const r = entry(hour({ weight_kg: '' }));
+  assert.equal(r.weight_kg, '');
+  assert.deepEqual(Calc.productionTotals(r), { productsKg: 2950, bags: 70, wastageKg: 0, recoveryPct: 0 });
+  // A day: wheat entered once for the shift counts for all its hours.
+  const day = ledger([wheat({ bags: '200', weight_kg: '10000' }), hour({ hour: '06:00', weight_kg: '6000', bags: '120' }), hour({ hour: '07:00', weight_kg: '' })]);
+  const s = Calc.summarize(day);
+  assert.deepEqual([s.processed.kg, s.processed.bags, s.produced.totalKg, s.produced.bags, s.produced.hours, s.recoveryPct, s.wastageKg], [6000, 120, 5900, 140, 2, 98.33, 100]);
+  assert.deepEqual(s.produced.bySize, { 'Maida IST': { 50: 80 }, Choker: { 45: 20 }, Atta: { 25: 40 } });
+  assert.equal(Calc.summarize([r]).recoveryPct, 0, 'no wheat that day: no recovery');
+  assert.deepEqual(Calc.wheatStock(day), { bags: 80, kg: 4000 });
+  assert.equal(Calc.bagsInHand(day), 120, 'each wheat bag used leaves an empty bag');
 });
 
-test('production: products total more than wheat processed is an error', () => {
-  const e = err(prod({ weight_kg: '350', atta_kg: '300', chokar_kg: '60' }));
-  assert.match(e.products, /360 kg.*more than.*350 kg/);
-  assert.deepEqual(err(prod({ weight_kg: '360', atta_kg: '300', chokar_kg: '60' })), {}, 'equal is fine');
+test('production by the hour: checks the hour, the counts, one bag at least, and one entry per date and hour', () => {
+  assert.match(err(hour({ hour: '' })).hour, /hour/);
+  assert.match(err(hour({ hour: '24:00' })).hour, /hour/);
+  assert.match(err(hour({ 'bags.atta.25': '2.5' }))['bags.atta.25'], /whole/);
+  assert.match(err(hour({ 'bags.atta.25': '-1' }))['bags.atta.25'], /0 or more/);
+  assert.match(err(hour({ weight_kg: '-5' })).weight_kg, /0 or more/);
+  assert.match(err(hour({ bags: '1.5' })).bags, /whole/);
+  assert.match(err(hour({ 'bags.maida.50': '', 'bags.atta.25': '0', 'bags.chokar.45': '' })).products, /at least one/);
+  const saved = [entry(hour())];
+  assert.match(err(hour({ 'bags.atta.25': '1' }), saved).hour, /already saved/);
+  assert.deepEqual(err(hour({ hour: '07:00' }), saved), {});
+  assert.deepEqual(err(hour({ date: '2026-12-06' }), saved), {});
+  assert.equal(Calc.buildEntry(hour(), saved, saved[0].id).error, null, 'an edited hour keeps its own hour');
+  // Whole-day production (v2) is no longer entered; Dalia is not offered.
+  assert.match(Calc.buildEntry({ type: 'PRODUCTION', date: D, bags: '1', weight_kg: '50', atta_kg: '40' }).error, /by the hour/);
+  assert.equal(Calc.ACTIVE.some((p) => p.label === 'Dalia'), false);
 });
 
-test('production: warns (does not block) when it uses more wheat than in stock', () => {
+test('production by the hour: warns (does not block) when it uses more wheat than in stock', () => {
   const rows = ledger([wheat({ bags: '5', weight_kg: '250' })]);
-  const res = Calc.buildEntry(prod({ bags: '8', weight_kg: '400' }), rows);
+  const res = Calc.buildEntry(hour({ bags: '8', weight_kg: '400' }), rows);
   assert.equal(res.error, null);
-  assert.ok(res.row);
   assert.equal(res.warnings.length, 2);
   assert.match(res.warnings[0], /5 bags/);
   assert.match(res.warnings[1], /250 kg/);
-  assert.equal(Calc.buildEntry(prod({ bags: '5', weight_kg: '250', atta_kg: '200' }), rows).warnings.length, 0);
+  assert.equal(Calc.buildEntry(hour({ bags: '', weight_kg: '' }), rows).warnings.length, 0, 'no wheat entered: nothing to check');
+});
+
+test('products and bag sizes: the prototype\'s list and order, old names mapped, one source of truth', () => {
+  assert.deepEqual(Calc.ACTIVE.map((p) => p.label), ['Maida IST', 'Maida 2nd', 'Suji', 'Suji 2nd', 'Choker', 'Choker Fine', 'Atta']);
+  assert.deepEqual(Calc.productByLabel('Atta').sizes, [50, 25, 10, 5]);
+  assert.deepEqual(Calc.productByLabel('Choker Fine').sizes, [48, 47, 30]);
+  for (const [old, now] of [['Maida', 'Maida IST'], ['chokar', 'Choker'], ['Chokar fine', 'Choker Fine'], [' maida   2ND ', 'Maida 2nd'], ['Dalia', 'Dalia']]) assert.equal(Calc.productOf(old), now, old);
+  assert.equal(Calc.productOf('Cattle feed'), null);
+  // Columns never move: the renamed products keep v2's columns.
+  assert.deepEqual(['Maida IST', 'Choker', 'Choker Fine'].map((p) => Calc.productByLabel(p).col), ['maida_kg', 'chokar_kg', 'chokar_fine_kg']);
+  assert.deepEqual(Calc.parseBags('atta 25x4 10x2; nope 5x1; suji2 50x1 bad 25x-2'), { Atta: { 25: 4, 10: 2 }, 'Suji 2nd': { 50: 1, 25: -2 } });
+  assert.equal(Calc.formatBags({ Atta: { 10: 2, 25: 4 }, Suji: { 50: 0 } }), 'atta 25x4 10x2');
 });
 
 test('empty bags in hand across two months, with sold and discarded', () => {
@@ -146,9 +184,10 @@ test('summary numbers for a day', () => {
   const s = Calc.summarize(rows);
   assert.deepEqual(s.wheatIn, { bags: 14, kg: 700.5, amount: 17713 });
   assert.deepEqual(s.processed, { bags: 8, kg: 400 });
-  assert.deepEqual(s.produced, { byProduct: { Atta: 300, Maida: 20, 'Maida 2nd': 0, Suji: 0, Dalia: 0, Chokar: 60, 'Chokar fine': 0 }, totalKg: 380 });
+  assert.deepEqual(s.produced.byProduct, { 'Maida IST': 20, 'Maida 2nd': 0, Suji: 0, 'Suji 2nd': 0, Choker: 60, 'Choker Fine': 0, Atta: 300, Dalia: 0 });
+  assert.equal(s.produced.totalKg, 380);
   assert.equal(s.wastageKg, 20);
-  assert.equal(s.yieldPct, 95);
+  assert.equal(s.recoveryPct, 95);
   assert.deepEqual(s.emptyBagsSold, { bags: 5, amount: 37.5 });
   assert.deepEqual(s.emptyBagsDiscarded, { bags: 1 });
   assert.equal(Calc.bagsInHand(rows), 2);
@@ -176,7 +215,7 @@ test('empty summary is all zeros', () => {
   assert.equal(s.wheatIn.amount, 0);
   assert.equal(s.produced.totalKg, 0);
   assert.equal(s.wastageKg, 0);
-  assert.equal(s.yieldPct, 0);
+  assert.equal(s.recoveryPct, 0);
 });
 
 test('a busy month: 50 entries a day for 30 days', () => {
@@ -197,7 +236,7 @@ test('a busy month: 50 entries a day for 30 days', () => {
   assert.equal(s.produced.totalKg, 59400);
   assert.equal(s.produced.byProduct.Atta, 45000);
   assert.equal(s.wastageKg, 600);
-  assert.equal(s.yieldPct, 99);
+  assert.equal(s.recoveryPct, 99);
   assert.deepEqual(s.emptyBagsSold, { bags: 900, amount: 5700 });
   assert.equal(s.emptyBagsDiscarded.bags, 60);
   assert.equal(Calc.bagsInHand(rows), 240);
@@ -227,7 +266,8 @@ test('newest first sorting and month helpers', () => {
   // New columns only ever go at the end (D-036): v0.2.0 positions stay, then updated_at (D-038), then v2.1.0's (D-050, D-051).
   assert.equal(Calc.COLUMNS.slice(0, 16).join(','), 'id,date,type,product,bags,weight_kg,rate_per_kg,amount,party,note,created_at,atta_kg,maida_kg,suji_kg,dalia_kg,chokar_kg');
   assert.equal(Calc.COLUMNS[16], 'updated_at');
-  assert.equal(Calc.COLUMNS.slice(17).join(','), 'maida2_kg,chokar_fine_kg,pass_no,vehicle,driver,order_no,invoice_no,broker,filling_kg,rate_per_bag,kanta_kg');
+  assert.equal(Calc.COLUMNS.slice(17, 28).join(','), 'maida2_kg,chokar_fine_kg,pass_no,vehicle,driver,order_no,invoice_no,broker,filling_kg,rate_per_bag,kanta_kg');
+  assert.equal(Calc.COLUMNS.slice(28).join(','), 'hour,suji2_kg,bags_by_size', 'v3.0.0 columns (D-054) come last');
 });
 
 test('editing: the edited row is left out of the bags-in-hand and stock checks', () => {
@@ -244,9 +284,10 @@ test('editing: the edited row is left out of the bags-in-hand and stock checks',
   // As a new entry the same count is refused.
   assert.equal(Calc.buildEntry(sale('15'), rows).errors.bags, 'Only 5 empty bags in hand.');
   // Production edit: stock without this entry is 20 bags / 1000 kg, so 18 bags warns nothing.
-  const prod = { type: 'PRODUCTION', date: '2026-12-01', bags: '18', weight_kg: '900', atta_kg: '800' };
-  assert.deepEqual(Calc.buildEntry(prod, rows, 'p').warnings, []);
-  assert.equal(Calc.buildEntry(prod, rows).warnings.length, 2);
+  const rows2 = rows.map((r) => (r.id === 'p' ? { ...r, type: 'PRODUCTION_HOUR', hour: '06:00' } : r));
+  const prod = { type: 'PRODUCTION_HOUR', date: '2026-12-01', hour: '06:00', bags: '18', weight_kg: '900', 'bags.atta.50': '16' };
+  assert.deepEqual(Calc.buildEntry(prod, rows2, 'p').warnings, []);
+  assert.equal(Calc.buildEntry({ ...prod, hour: '07:00' }, rows2).warnings.length, 2);
 });
 
 test('editing: inputFromRow gives back the saved row; old types cannot be edited', () => {
@@ -255,7 +296,9 @@ test('editing: inputFromRow gives back the saved row; old types cannot be edited
   const inputs = [
     { type: 'WHEAT_IN', date: '2026-12-03', bags: '3', weight_kg: '150', price_by: 'rate', rate_per_kg: '25.5', party: 'Supplier A', note: 'n' },
     { type: 'WHEAT_IN', date: '2026-12-03', bags: '3', weight_kg: '7', price_by: 'total', amount: '100' }, // rate 14.29 × 7 ≠ 100
-    { type: 'PRODUCTION', date: '2026-12-03', bags: '4', weight_kg: '200', atta_kg: '150', chokar_kg: '30' },
+    { type: 'PRODUCTION_HOUR', date: '2026-12-03', hour: '09:00', bags: '4', weight_kg: '200', 'bags.atta.25': '6', 'bags.chokar.30': '1', note: 'n' },
+    { type: 'PRODUCTION_HOUR', date: '2026-12-03', hour: '10:00', 'bags.maida.44': '2' },
+    { type: 'STOCK_ADJUST', date: '2026-12-03', 'bags.atta.10': '-3', 'bags.suji2.50': '2', note: 'count' },
     { type: 'EMPTY_BAGS_SOLD', date: '2026-12-03', bags: '3', price_by: 'total', amount: '10' },
     { type: 'EMPTY_BAGS_SOLD', date: '2026-12-03', bags: '4', price_by: 'rate', rate_per_bag: '6' },
     { type: 'EMPTY_BAGS_DISCARDED', date: '2026-12-03', bags: '2', note: 'torn' },
@@ -267,7 +310,9 @@ test('editing: inputFromRow gives back the saved row; old types cannot be edited
     assert.deepEqual({ ...back.row, id: 'x', created_at: 't' }, saved, JSON.stringify(input));
   }
   assert.equal(Calc.canEdit({ id: 'a', type: 'WHEAT_IN' }), true);
-  for (const t of ['SOLD', 'PROCESSED', 'PRODUCED']) assert.equal(Calc.canEdit({ id: 'a', type: t }), false);
+  // Old rows, v2's whole-day production and kg-only stock corrections (D-055) can only be deleted.
+  for (const t of ['SOLD', 'PROCESSED', 'PRODUCED', 'PRODUCTION', 'STOCK_ADJUST']) assert.equal(Calc.canEdit({ id: 'a', type: t }), false, t);
+  assert.equal(Calc.canEdit({ id: 'a', type: 'STOCK_ADJUST', bags_by_size: 'atta 50x1' }), true);
 });
 
 test('dailySummary: one line per date, newest first, all three types on one day', () => {
@@ -284,8 +329,8 @@ test('dailySummary: one line per date, newest first, all three types on one day'
   assert.deepEqual(days[0], {
     date: '2026-12-02', entries: 5,
     wheat_bags: 2, wheat_kg: 100, wheat_amount: 2600,
-    prod_bags: 5, prod_kg: 250, atta_kg: 150, maida_kg: 0, maida2_kg: 0, suji_kg: 40, dalia_kg: 0, chokar_kg: 30.5, chokar_fine_kg: 0,
-    products_kg: 220.5, wastage_kg: 29.5, yield_pct: 88.2,
+    prod_bags: 5, prod_kg: 250, hours: 0, packed_bags: 0, atta_kg: 150, maida_kg: 0, maida2_kg: 0, suji_kg: 40, suji2_kg: 0, dalia_kg: 0, chokar_kg: 30.5, chokar_fine_kg: 0,
+    products_kg: 220.5, wastage_kg: 29.5, recovery_pct: 88.2,
     bags_sold: 3, bags_sold_amount: 18, bags_discarded: 1,
     gp_passes: 0, gp_bags: 0, gp_kg: 0, gp_amount: 0,
   });

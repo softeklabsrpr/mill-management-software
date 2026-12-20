@@ -1,4 +1,4 @@
-// v2.1.0: gate passes (D-051), product stock and its corrections (D-052), Maida 2nd / Chokar fine and
+// Gate passes (D-051), product stock in kg and in bags by size and its corrections (D-052, D-057), and
 // product shares (D-050). Rules in js/calc.js, saving in js/store.js on an in-memory folder. Made-up data only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,7 +14,9 @@ const pass = (x = {}) => ({
   items: [{ product: 'atta ', bags: '20', filling_kg: '50', rate_per_bag: '1500' }, { product: 'Chokar', bags: '10', filling_kg: '45', rate_per_bag: '' }, {}],
   ...x,
 });
+// A v2 whole-day production row (kg only) and a v3 hour (bags by size).
 const prodRow = { id: 'p', date: '2026-12-09', type: 'PRODUCTION', bags: '40', weight_kg: '2000', atta_kg: '1500', maida2_kg: '100', chokar_kg: '300', chokar_fine_kg: '50' };
+const hourRow = Calc.buildEntry({ type: 'PRODUCTION_HOUR', date: '2026-12-09', hour: '08:00', 'bags.atta.50': '24', 'bags.chokar.45': '4' }).row;
 
 function setup() {
   const dir = new FakeDir();
@@ -23,15 +25,15 @@ function setup() {
 }
 
 test('gate pass: weight = bags × filling, amount = bags × rate per bag, rate per kg worked out; blank lines skipped', () => {
-  const r = Calc.buildGatePass(pass(), [prodRow]);
+  const r = Calc.buildGatePass(pass(), [prodRow, hourRow]);
   assert.equal(r.error, null);
   assert.equal(r.rows.length, 2);
   const [a, c] = r.rows;
   assert.deepEqual([a.type, a.pass_no, a.product, a.bags, a.filling_kg, a.weight_kg, a.rate_per_bag, a.rate_per_kg, a.amount], ['GATE_PASS', '101', 'Atta', '20', '50', '1000', '1500', '30', '30000']);
-  assert.deepEqual([c.product, c.weight_kg, c.rate_per_bag, c.amount], ['Chokar', '450', '', '']);
+  assert.deepEqual([c.product, c.weight_kg, c.rate_per_bag, c.amount], ['Choker', '450', '', ''], 'an old product name is saved under its v3 name');
   for (const row of r.rows) assert.deepEqual([row.party, row.vehicle, row.driver, row.order_no, row.broker, row.kanta_kg], ['Party A Traders', 'XX-01-AB-1234', 'Driver A', '55', 'Broker A', '1520']);
   assert.deepEqual(r.totals, { bags: 30, kg: 1450, amount: 30000 });
-  assert.deepEqual(r.warnings, ['Only 300 kg of Chokar in stock; this pass sends 450 kg.'], 'over stock warns, does not block');
+  assert.deepEqual(r.warnings, ['Only 4 bags of Choker 45 kg in stock; this pass sends 10.'], 'over stock (by bag size) warns, does not block');
 });
 
 test('gate pass: checks party, number, items; a used number is refused except for the pass being edited', () => {
@@ -52,38 +54,39 @@ test('gate pass: checks party, number, items; a used number is refused except fo
   assert.equal(Calc.nextPassNo([]), 1);
 });
 
-test('product stock: made + corrections − sent out; a pass over stock warns but is allowed', () => {
-  const adj = { id: 'a', date: '2026-12-01', type: 'STOCK_ADJUST', atta_kg: '200', maida_kg: '-10' };
-  const out = Calc.buildGatePass(pass(), [prodRow, adj]).rows;
-  const s = Calc.productStock([prodRow, adj, ...out]);
-  assert.deepEqual(s, { Atta: 700, Maida: -10, 'Maida 2nd': 100, Suji: 0, Dalia: 0, Chokar: -150, 'Chokar fine': 50 });
-  assert.deepEqual(Calc.productStock([prodRow, adj, ...out], '2026-12-05'), { Atta: 200, Maida: -10, 'Maida 2nd': 0, Suji: 0, Dalia: 0, Chokar: 0, 'Chokar fine': 0 });
-  // Other goods (not a product name) are not in the stock.
-  assert.equal(Calc.productOf('  maida   2ND '), 'Maida 2nd');
-  assert.equal(Calc.productOf('Cattle feed'), null);
-  const w = Calc.buildGatePass(pass({ items: [{ product: 'Atta', bags: '40', filling_kg: '50' }] }), [prodRow]);
+test('product stock: made + corrections − sent out, in kg and in bags of each size; a pass over stock warns but is allowed', () => {
+  const adjOld = { id: 'a', date: '2026-12-01', type: 'STOCK_ADJUST', atta_kg: '200', maida_kg: '-10' }; // v2.1: kg only
+  const adj = Calc.buildEntry({ type: 'STOCK_ADJUST', date: '2026-12-02', 'bags.atta.50': '4', 'bags.atta.10': '-1' }).row;
+  const rows = [prodRow, hourRow, adjOld, adj];
+  const out = Calc.buildGatePass(pass(), rows).rows;
+  const s = Calc.productStock([...rows, ...out]);
+  assert.deepEqual(s, { 'Maida IST': -10, 'Maida 2nd': 100, Suji: 0, 'Suji 2nd': 0, Choker: 30, 'Choker Fine': 50, Atta: 2090, Dalia: 0 });
+  assert.deepEqual(Calc.productStock([...rows, ...out], '2026-12-05'), { 'Maida IST': -10, 'Maida 2nd': 0, Suji: 0, 'Suji 2nd': 0, Choker: 0, 'Choker Fine': 0, Atta: 390, Dalia: 0 });
+  // Bags by size: only the hour and the bag correction have sizes; the pass's lines take theirs off.
+  assert.deepEqual(Calc.bagStock([...rows, ...out]), { Atta: { 50: 8, 10: -1 }, Choker: { 45: -6 } });
+  const w = Calc.buildGatePass(pass({ items: [{ product: 'Atta', bags: '28', filling_kg: '50' }, { product: 'Cattle feed', bags: '9', filling_kg: '40' }] }), rows);
   assert.equal(w.error, null);
-  assert.deepEqual(w.warnings, ['Only 1500 kg of Atta in stock; this pass sends 2000 kg.']);
+  assert.deepEqual(w.warnings, [], 'exactly the stock is fine; other goods are not in the stock');
+  assert.deepEqual(Calc.buildGatePass(pass({ items: [{ product: 'atta', bags: '29', filling_kg: '50' }] }), rows).warnings, ['Only 28 bags of Atta 50 kg in stock; this pass sends 29.']);
 });
 
-test('stock correction: numbers may be negative, one must be non-zero; it is not production', () => {
-  const ok = Calc.buildEntry({ type: 'STOCK_ADJUST', date: D, atta_kg: '-50', suji_kg: '12.5', note: 'stock count' });
+test('stock correction: bags of each size, a minus takes off, one must be non-zero; it is not production', () => {
+  const ok = Calc.buildEntry({ type: 'STOCK_ADJUST', date: D, 'bags.atta.50': '-1', 'bags.suji.25': '3', note: 'stock count' });
   assert.equal(ok.error, null);
-  assert.deepEqual([ok.row.atta_kg, ok.row.suji_kg, ok.row.maida_kg, ok.row.note], ['-50', '12.5', '0', 'stock count']);
+  assert.deepEqual([ok.row.atta_kg, ok.row.suji_kg, ok.row.maida_kg, ok.row.bags_by_size, ok.row.note], ['-50', '75', '0', 'suji 25x3; atta 50x-1', 'stock count']);
   assert.match(Calc.buildEntry({ type: 'STOCK_ADJUST', date: D }).errors.products, /at least one/);
-  assert.match(Calc.buildEntry({ type: 'STOCK_ADJUST', date: D, atta_kg: 'x' }).errors.atta_kg, /number/);
+  assert.match(Calc.buildEntry({ type: 'STOCK_ADJUST', date: D, 'bags.atta.50': 'x' }).errors['bags.atta.50'], /whole/);
   assert.equal(Calc.summarize([{ ...ok.row }]).produced.totalKg, 0);
   const back = Calc.buildEntry(Calc.inputFromRow({ ...ok.row, id: 'x' }), [], 'x');
   assert.deepEqual(back.row, ok.row);
   assert.match(Calc.buildEntry({ type: 'GATE_PASS', date: D }).error, /Gate pass page/);
 });
 
-test('new products and shares: Maida 2nd and Chokar fine count in totals; shares add up to 100', () => {
-  const t = Calc.productionTotals(prodRow);
-  assert.deepEqual(t, { productsKg: 1950, wastageKg: 50, yieldPct: 97.5 });
-  const sh = Calc.productShares(prodRow);
-  assert.equal(sh.Atta, 76.92);
-  assert.equal(sh['Chokar fine'], 2.56);
+test('shares: each product\'s share of the products total adds up to 100; old and new rows count alike', () => {
+  const s = Calc.summarize([prodRow, hourRow]);
+  assert.deepEqual(s.produced.byProduct, { 'Maida IST': 0, 'Maida 2nd': 100, Suji: 0, 'Suji 2nd': 0, Choker: 480, 'Choker Fine': 50, Atta: 2700, Dalia: 0 });
+  const sh = Calc.productShares(s.produced.byProduct);
+  assert.equal(sh.Atta, 81.08);
   assert.ok(Math.abs(Object.values(sh).reduce((a, b) => a + b, 0) - 100) < 0.05, 'shares add up to 100 (each rounded to 2 decimals)');
   assert.deepEqual(Calc.productShares({}), Object.fromEntries(Calc.PRODUCTS.map((p) => [p, 0])));
 });
@@ -126,7 +129,7 @@ test('store: a gate pass saves as one change (one backup, one Undo), edits in pl
   assert.equal(rows.length, 2);
   assert.equal(rows[0].id, lines[0].id);
   assert.equal(rows[1].id, lines[1].id);
-  assert.deepEqual(rows.map((r) => [r.party, r.product, r.bags, r.amount]), [['Party B Stores', 'Atta', '18', '27000'], ['Party B Stores', 'Maida', '4', '6800']]);
+  assert.deepEqual(rows.map((r) => [r.party, r.product, r.bags, r.amount]), [['Party B Stores', 'Atta', '18', '27000'], ['Party B Stores', 'Maida IST', '4', '6800']]);
   assert.ok(edited.every((r) => r.updated_at));
   const log = await readLog(dir);
   assert.ok(log.some((l) => l.action === 'edit' && /Bags: 20 → 18/.test(l.what)), 'the log has before -> after');
@@ -134,10 +137,10 @@ test('store: a gate pass saves as one change (one backup, one Undo), edits in pl
   // Undo puts the first version back.
   assert.match(await store.undo(), /^edit Gate pass 101/);
   rows = await readMonth(dir, '2026-12');
-  assert.deepEqual(rows.map((r) => [r.party, r.product, r.bags]), [['Party A Traders', 'Atta', '20'], ['Party A Traders', 'Chokar', '10']]);
+  assert.deepEqual(rows.map((r) => [r.party, r.product, r.bags]), [['Party A Traders', 'Atta', '20'], ['Party A Traders', 'Choker', '10']]);
 
   // Delete removes every line of the pass, and other rows stay.
-  await store.add({ type: 'STOCK_ADJUST', date: D, atta_kg: '100' });
+  await store.add({ type: 'STOCK_ADJUST', date: D, 'bags.atta.50': '2' });
   assert.equal(await store.removeGatePass(D, '101'), true);
   rows = await readMonth(dir, '2026-12');
   assert.deepEqual(rows.map((r) => r.type), ['STOCK_ADJUST']);
@@ -147,7 +150,7 @@ test('store: a gate pass saves as one change (one backup, one Undo), edits in pl
 
 test('store: a gate pass whose file is locked is not saved and the month is untouched', async () => {
   const { dir, store } = setup();
-  await store.add({ type: 'STOCK_ADJUST', date: D, atta_kg: '100' });
+  await store.add({ type: 'STOCK_ADJUST', date: D, 'bags.atta.50': '2' });
   const before = new TextDecoder('utf-8', { ignoreBOM: true }).decode(dir.entries.get('2026-12.csv').bytes);
   dir.fail = (n) => n === '2026-12.csv' || n === '2026-12.csv.tmp';
   await assert.rejects(store.saveGatePass(pass()), (e) => e.name === 'NoModificationAllowedError');

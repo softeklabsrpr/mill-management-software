@@ -19,22 +19,26 @@ export function summaryCards(rows, allRows, upto) {
   const s = Calc.summarize(rows);
   const stock = Calc.wheatStock(allRows, upto);
   const inHand = Calc.bagsInHand(allRows, upto);
-  const share = Calc.productShares(Object.fromEntries(Calc.PRODUCTS.map((p, i) => [Calc.PRODUCT_COLS[i], s.produced.byProduct[p]])));
-  const products = h('div', { class: 'd-flex flex-wrap gap-1 mt-1' }, Calc.PRODUCTS.map((p) =>
-    h('span', { class: 'badge ' + (s.produced.byProduct[p] ? 'bg-primary-lt' : 'bg-secondary-lt') }, `${p} ${fmt(s.produced.byProduct[p])}` + (share[p] ? ` (${fmt(share[p])}%)` : ''))));
+  const share = Calc.productShares(s.produced.byProduct);
   const pstock = Calc.productStock(allRows, upto);
-  const stockBadges = h('div', { class: 'd-flex flex-wrap gap-1 mt-1' }, Calc.PRODUCTS.map((p) =>
+  // Dalia (retired in v3) shows only where it still has numbers.
+  const made = Calc.shownProducts((p) => s.produced.byProduct[p.label] !== 0);
+  const kept = Calc.shownProducts((p) => pstock[p.label] !== 0);
+  const products = h('div', { class: 'd-flex flex-wrap gap-1 mt-1' }, made.map((p) =>
+    h('span', { class: 'badge ' + (s.produced.byProduct[p] ? 'bg-primary-lt' : 'bg-secondary-lt') }, `${p} ${fmt(s.produced.byProduct[p])}` + (share[p] ? ` (${fmt(share[p])}%)` : ''))));
+  const stockBadges = h('div', { class: 'd-flex flex-wrap gap-1 mt-1' }, kept.map((p) =>
     h('span', { class: 'badge ' + (pstock[p] < 0 ? 'bg-danger-lt' : pstock[p] ? 'bg-primary-lt' : 'bg-secondary-lt') }, `${p} ${fmt(pstock[p])}`)));
   const stockTotal = Calc.round2(Calc.PRODUCTS.reduce((t, p) => t + pstock[p], 0));
+  const hours = s.produced.hours;
   return h('div', { class: 'row g-2' },
     card('shopping-cart', 'Wheat bought', `${fmt(s.wheatIn.bags)} bags`, [kg(s.wheatIn.kg), ' · ', h('b', {}, rs(s.wheatIn.amount))], 'card-wheat-bought'),
-    card('building-factory-2', 'Processed', `${fmt(s.processed.bags)} bags`, kg(s.processed.kg), 'card-processed'),
-    card('trash', 'Wastage', kg(s.wastageKg), `Yield ${fmt(s.yieldPct)}%`, 'card-wastage'),
+    card('building-factory-2', 'Wheat used', kg(s.processed.kg), `${fmt(s.processed.bags)} bags · ${fmt(hours)} ${hours === 1 ? 'hour' : 'hours'} entered`, 'card-processed'),
+    card('percentage', 'Recovery', s.recoveryPct ? fmt(s.recoveryPct) + '%' : '–', s.processed.kg ? `Wastage ${kg(s.wastageKg)}` : 'No wheat entered', 'card-wastage'),
     card('building-warehouse', 'Wheat stock', `${fmt(stock.bags)} bags`, `${kg(stock.kg)} in hand`, 'card-stock',
       stock.kg < 0 || stock.bags < 0 ? 'text-danger' : ''),
     card('paper-bag', 'Empty bags', `${fmt(inHand)} in hand`, `Sold ${fmt(s.emptyBagsSold.bags)} (${rs(s.emptyBagsSold.amount)}) · discarded ${fmt(s.emptyBagsDiscarded.bags)}`, 'card-bags'),
     card('truck-delivery', 'Gate passes', `${fmt(s.gatePasses.passes)} ${s.gatePasses.passes === 1 ? 'pass' : 'passes'}`,
       [`${fmt(s.gatePasses.bags)} bags · ${kg(s.gatePasses.kg)} · `, h('b', {}, rs(s.gatePasses.amount))], 'card-gate-passes'),
-    card('package', 'Products made', kg(s.produced.totalKg), products, 'card-products', '', 7),
+    card('package', 'Products made', `${kg(s.produced.totalKg)} · ${fmt(s.produced.bags)} bags`, products, 'card-products', '', 7),
     card('packages', 'Product stock in hand', kg(stockTotal), stockBadges, 'card-product-stock', stockTotal < 0 ? 'text-danger' : '', 5));
 }

@@ -63,7 +63,7 @@ test('Try with sample data opens the sample in browser storage; saving, backups,
   assert.ok(stock.y + stock.height - cards.y < 230, `cards are ${stock.y + stock.height - cards.y}px tall`);
   const header = await page.locator('#page-history .ag-header').boundingBox();
   assert.ok(header.y + header.height < 768, `table header ends at ${header.y + header.height}`);
-  await shot(page, 'v2.1.1-history.png');
+  await shot(page, 'v3-history.png');
 
   await page.locator('#pageTabs [data-page=settings]').click();
   await page.getByText('This is the made-up sample data').waitFor();

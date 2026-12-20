@@ -24,7 +24,7 @@ test('add, read back and delete through the month CSV, in the desktop app format
   const tricky = 'Paid half, rest "tomorrow"\nsecond line';
   await store.add(W('2026-11-30'));
   const a = await store.add(W('2026-12-05', { bags: '2', weight_kg: '50', rate_per_kg: '34.5', party: 'Supplier, & Co "A"', note: tricky }));
-  const b = await store.add({ type: 'PRODUCTION', date: '2026-12-05', bags: '3', weight_kg: '150', atta_kg: '120.5', chokar_kg: '20' });
+  const b = await store.add({ type: 'PRODUCTION_HOUR', date: '2026-12-05', hour: '06:00', bags: '3', weight_kg: '150', 'bags.atta.25': '4', 'bags.chokar.45': '1' });
 
   assert.deepEqual(await listMonths(dir), ['2026-12', '2026-11']);
   const rows = await readMonth(dir, '2026-12');
@@ -32,6 +32,7 @@ test('add, read back and delete through the month CSV, in the desktop app format
   assert.equal(rows[0].note, tricky);
   assert.equal(rows[0].amount, '1725');
   assert.deepEqual(Object.keys(rows[0]), Calc.COLUMNS);
+  assert.deepEqual([rows[1].hour, rows[1].atta_kg, rows[1].chokar_kg, rows[1].bags_by_size], ['06:00', '100', '45', 'chokar 45x1; atta 25x4']);
 
   const text = dir.text('2026-12.csv');
   assert.ok(text.startsWith('\uFEFF' + Calc.COLUMNS.join(',') + '\r\n'), 'BOM + header + CRLF');
@@ -59,7 +60,7 @@ test('rules: bags in hand across months, bad input writes nothing', async () => 
   await assert.rejects(store.add(W('2026-12-05', { weight_kg: 'abc' })), /more than 0/);
   assert.deepEqual(dir.names(), []);
   await store.add(W('2026-11-02', { bags: '10', weight_kg: '500' }));
-  await store.add({ type: 'PRODUCTION', date: '2026-11-02', bags: '6', weight_kg: '300', atta_kg: '250' });
+  await store.add({ type: 'PRODUCTION_HOUR', date: '2026-11-02', hour: '07:00', bags: '6', weight_kg: '300', 'bags.atta.50': '5' });
   await store.add({ type: 'EMPTY_BAGS_SOLD', date: '2026-12-01', bags: '4', rate_per_bag: '5' });
   await assert.rejects(store.add({ type: 'EMPTY_BAGS_DISCARDED', date: '2026-12-02', bags: '3' }), /Only 2 empty bags/);
   assert.equal(Calc.bagsInHand(await readAll(dir)), 2);
@@ -79,7 +80,7 @@ test('update rewrites in place, keeps id/created_at/date; refuses date change an
   assert.equal(await store.update(a.date, 'nope', W(a.date)), null);
   const old = { ...Object.fromEntries(Calc.COLUMNS.map((c) => [c, ''])), id: 'old', date: '2026-12-03', type: 'SOLD', product: 'Atta', weight_kg: '10' };
   dir.put('2026-12.csv', Csv.toCsv([...(await readMonth(dir, '2026-12')), old]));
-  await assert.rejects(store.update(old.date, 'old', W(old.date)), /Old entries cannot be edited/);
+  await assert.rejects(store.update(old.date, 'old', W(old.date)), /cannot be edited/);
 });
 
 test('a locked month file (Excel) leaves the file as it was and the error says what to do', async () => {
@@ -189,11 +190,9 @@ test('1,500-row month round-trips; the sample month parses and follows every rul
   assert.deepEqual(back[1499], rows[1499]);
   assert.equal(Calc.summarize(back).wheatIn.amount, 600000);
 
-  const text = readFileSync(new URL('../samples/2026-11.csv', import.meta.url), 'utf8');
-  assert.ok(text.startsWith('\uFEFF' + Calc.COLUMNS.join(',')));
-  const sample = Calc.sortNewestFirst(Csv.parseMonth(text)).reverse();
-  for (let i = 0; i < sample.length; i++) {
-    const r = sample[i];
-    assert.equal(Calc.buildEntry({ ...r, price_by: r.type === 'EMPTY_BAGS_SOLD' ? 'total' : 'rate' }, sample.slice(0, i)).error, null, JSON.stringify(r));
-  }
+  // A month written by v2.1 reads with the v3 columns blank, and writes back the same rows.
+  const text = readFileSync(new URL('./fixtures/v2.1-month-2026-11.csv', import.meta.url), 'utf8');
+  const v21 = Csv.parseMonth(text);
+  assert.ok(v21.length > 50 && v21.every((r) => r.hour === '' && r.bags_by_size === ''));
+  assert.deepEqual(Csv.parseMonth(Csv.toCsv(v21)), v21);
 });

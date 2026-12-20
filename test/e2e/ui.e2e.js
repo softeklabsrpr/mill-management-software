@@ -7,18 +7,19 @@ import Calc from '../../js/calc.js';
 import Csv from '../../js/csv.js';
 import { LIVE, MONTH, TODAY, startSite, launch, open, read, toastIs, openFolder } from './helpers.js';
 
-// Today: wheat 10 bags / 500 kg at ₹25; production 4 bags / 200 kg -> Atta 150, Chokar 30; and one old SOLD row.
+// Today: wheat 10 bags / 500 kg at ₹25; production at 08:00, 4 bags / 200 kg of wheat -> Atta 6 bags of 25 kg (150) and
+// Choker 1 bag of 30 kg (30); and one old SOLD row. A `raw` row (a v2 whole-day production) is put in as it is.
 function seed(extra = []) {
   const rows = [];
   let i = 0;
   for (const input of [
     { type: 'WHEAT_IN', date: TODAY, bags: '10', weight_kg: '500', rate_per_kg: '25', party: 'Supplier A' },
-    { type: 'PRODUCTION', date: TODAY, bags: '4', weight_kg: '200', atta_kg: '150', chokar_kg: '30' },
+    { type: 'PRODUCTION_HOUR', date: TODAY, hour: '08:00', bags: '4', weight_kg: '200', 'bags.atta.25': '6', 'bags.chokar.30': '1' },
     ...extra,
   ]) {
-    const { row, error } = Calc.buildEntry(input, rows);
+    const { row, error } = input.raw ? { row: { ...Calc.emptyRow(input.raw), ...input.raw } } : Calc.buildEntry(input, rows);
     if (error) throw new Error(error);
-    rows.push({ ...row, id: 'seed' + ++i, created_at: `${TODAY}T08:00:0${i}.000Z` });
+    rows.push({ ...row, id: input.raw?.id || 'seed' + ++i, created_at: `${TODAY}T08:00:0${i}.000Z` });
   }
   const sold = Object.fromEntries(Calc.COLUMNS.map((c) => [c, '']));
   rows.push({ ...sold, id: 'old1', date: TODAY, type: 'SOLD', product: 'Atta', bags: '2', weight_kg: '100', amount: '3000', created_at: `${TODAY}T09:00:00.000Z` });
@@ -43,9 +44,11 @@ test('Today cards, horizontal entry tabs, By day groups today, old SOLD rows hid
   const { ctx, page } = await start();
   assert.match(await text(page, 'card-wheat-bought'), /10 bags/);
   assert.match(await text(page, 'card-wheat-bought'), /₹12,500/);
-  assert.match(await text(page, 'card-processed'), /4 bags/);
-  assert.match(await text(page, 'card-products'), /180 kg/);
-  assert.match(await text(page, 'card-wastage'), /20 kg/);
+  assert.match(await text(page, 'card-processed'), /^Wheat used200 kg4 bags · 1 hour entered/);
+  assert.match(await text(page, 'card-products'), /180 kg · 7 bags/);
+  assert.match(await text(page, 'card-products'), /Atta 150 \(83\.33%\)/);
+  assert.doesNotMatch(await text(page, 'card-products'), /Dalia/, 'Dalia is not made any more: no badge without data');
+  assert.match(await text(page, 'card-wastage'), /^Recovery90%Wastage 20 kg/);
   assert.match(await text(page, 'card-bags'), /^Empty bags4 in hand/);
   assert.match(await text(page, 'card-stock'), /6 bags.*300 kg/);
   // Horizontal tabs: the pages in the top bar, the entry types across the top of the entry card.
@@ -67,6 +70,10 @@ test('Today cards, horizontal entry tabs, By day groups today, old SOLD rows hid
   assert.equal(await dayCell(page, TODAY, 'atta_kg'), '150');
   assert.equal(await dayCell(page, TODAY, 'maida_kg'), '–');
   assert.equal(await dayCell(page, TODAY, 'products_kg'), '180');
+  assert.equal(await dayCell(page, TODAY, 'packed_bags'), '7');
+  assert.equal(await dayCell(page, TODAY, 'recovery_pct'), '90%');
+  assert.equal(await dayCell(page, TODAY, 'hours'), '1');
+  assert.ok(!headers.includes('Dalia'), 'no Dalia column without Dalia data');
   assert.equal(await dayCell(page, TODAY, 'wastage_kg'), '20');
   assert.equal(await dayCell(page, TODAY, 'bags_sold'), '–');
   // The SOLD row is in no sum (Atta stays 150), and a note says it is hidden.
@@ -125,26 +132,69 @@ test('wheat bought: checks inline, Enter moves to the next field, total price wo
   await ctx.close();
 });
 
-test('production: live totals, products over processed blocks, the stock warning does not', { skip: LIVE }, async () => {
+test('production by the hour: bags of each size, live packed weight, recovery and difference; the hour moves on; one entry per hour', { skip: LIVE }, async () => {
   const { ctx, page } = await start();
   await page.getByRole('tab', { name: /production/i }).click();
   const f = page.getByRole('form', { name: 'Production' });
-  await f.getByLabel(/^Wheat processed \(bags\)/).fill('8');
-  await f.getByLabel(/^Wheat processed \(kg\)/).fill('400');
-  await f.getByLabel(/^Atta/).fill('350');
-  await f.getByLabel(/^Chokar$/).fill('60');
-  assert.match(await f.getByTestId('live-products').textContent(), /410 kg/);
-  assert.match(await f.getByTestId('live-wastage').textContent(), /-10 kg/);
-  await f.getByText(/Only 6 bags of wheat in stock/).waitFor();
+  await f.getByLabel('Hour', { exact: true }).selectOption('10:00');
   await f.getByRole('button', { name: /save production/i }).click();
-  await f.getByText(/Products total \(410 kg\) is more than the wheat processed \(400 kg\)/).waitFor();
-  await f.getByLabel(/^Atta/).fill('320');
-  assert.match(await f.getByTestId('live-yield').textContent(), /95%/);
+  await f.getByText('Enter the bags packed of at least one product.').waitFor();
+  // The prototype's example: 5,000 kg of wheat; Maida IST 40 × 50 kg, Atta 20 × 25 kg, Choker 10 × 45 kg.
+  await f.getByLabel(/^Wheat used/).fill('5000');
+  await f.getByLabel('Maida IST 50 kg bags').fill('40');
+  await f.getByLabel('Atta 25 kg bags').fill('20');
+  await f.getByLabel('Choker 45 kg bags').fill('10');
+  assert.equal(await f.locator('[data-testid="bag-grid"] tr[data-product="Atta"] [data-testid="line-kg"]').textContent(), '500');
+  assert.equal(await f.locator('[data-testid="bag-grid"] tr[data-product="Maida IST"] [data-testid="line-bags"]').textContent(), '40');
+  assert.match(await f.getByTestId('live-products').textContent(), /2,950 kg/);
+  assert.equal(await f.getByTestId('live-bags').textContent(), '70');
+  assert.equal(await f.getByTestId('live-recovery').textContent(), '59%');
+  assert.match(await f.getByTestId('live-wastage').textContent(), /2,050 kg/);
+  assert.match(await f.getByTestId('live-shares').textContent(), /Maida IST 67\.8%/);
+  await f.getByText(/Only 300 kg of wheat in stock; this hour uses 5000 kg/).waitFor(); // a warning, not a block
   await f.getByRole('button', { name: /save production/i }).click();
   await toastIs(page, 'Saved');
-  assert.match(await read(page, `${MONTH}.csv`), /,PRODUCTION,,8,400,,,,,.*,320,0,0,0,60,/);
-  await page.waitForFunction((d) => document.querySelector(`[row-id="d${d}"] [col-id="prod_bags"]`)?.textContent === '12', TODAY);
-  assert.equal(await dayCell(page, TODAY, 'atta_kg'), '470');
+  const saved = Csv.parseMonth(await read(page, `${MONTH}.csv`)).find((r) => r.type === 'PRODUCTION_HOUR' && r.hour === '10:00');
+  assert.deepEqual([saved.weight_kg, saved.maida_kg, saved.atta_kg, saved.chokar_kg, saved.suji2_kg, saved.bags_by_size], ['5000', '2000', '500', '450', '0', 'maida 50x40; chokar 45x10; atta 25x20']);
+  // The form is ready for the next hour of the same day.
+  assert.equal(await f.getByLabel('Hour', { exact: true }).inputValue(), '11:00');
+  assert.equal(await f.getByLabel('Maida IST 50 kg bags').inputValue(), '');
+  assert.equal(await f.getByLabel('Date').inputValue(), TODAY);
+  await page.waitForFunction((d) => document.querySelector(`[row-id="d${d}"] [col-id="hours"]`)?.textContent === '2', TODAY);
+  assert.equal(await dayCell(page, TODAY, 'packed_bags'), '77');
+  assert.equal(await dayCell(page, TODAY, 'atta_kg'), '650');
+  // The same hour again is refused.
+  await f.getByLabel('Hour', { exact: true }).selectOption('10:00');
+  await f.getByLabel('Atta 25 kg bags').fill('1');
+  await f.getByRole('button', { name: /save production/i }).click();
+  await f.getByText(/is already saved\. Edit that hour instead\./).waitFor();
+  // The Production view lists the hours.
+  await page.getByTestId('view-switch').getByRole('radio', { name: 'Production' }).click();
+  const hp = await page.getByTestId('entries-grid').locator('.ag-header').textContent();
+  assert.ok(hp.includes('Hour') && hp.includes('Bags packed') && hp.includes('Maida IST kg') && hp.includes('Choker kg'), hp);
+  assert.deepEqual(page.errors, []);
+  await ctx.close();
+});
+
+test('an old (v2) whole-day production row counts in the totals, shows as Whole day, and is delete-only', { skip: LIVE }, async () => {
+  const old = { id: 'v2day', date: TODAY, type: 'PRODUCTION', bags: '2', weight_kg: '100', atta_kg: '60', maida_kg: '20', dalia_kg: '10', chokar_kg: '5' };
+  const { ctx, page } = await start([{ raw: old }]);
+  assert.equal(await dayCell(page, TODAY, 'products_kg'), '275');
+  assert.equal(await dayCell(page, TODAY, 'prod_kg'), '300');
+  assert.equal(await dayCell(page, TODAY, 'dalia_kg'), '10', 'old Dalia stays visible');
+  assert.match(await text(page, 'card-products'), /Maida IST 20/);
+  await page.getByTestId('view-switch').getByRole('radio', { name: 'Production' }).click();
+  const g = page.getByTestId('entries-grid');
+  await g.locator('[row-id="v2day"]').first().waitFor();
+  assert.match((await g.locator('[row-id="v2day"]').allTextContents()).join(' '), /Whole day/);
+  assert.equal(await g.locator('[row-id="v2day"]').getByRole('button', { name: 'Edit entry' }).count(), 0);
+  // Dalia is not offered for new entries.
+  await page.getByRole('tab', { name: /production/i }).click();
+  assert.equal(await page.locator('[data-testid="bag-grid"] tr[data-product="Dalia"]').count(), 0);
+  await g.locator('[row-id="v2day"]').getByRole('button', { name: 'Delete entry' }).click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await toastIs(page, 'Deleted');
+  assert.ok(!(await read(page, `${MONTH}.csv`)).includes('v2day'));
   assert.deepEqual(page.errors, []);
   await ctx.close();
 });
@@ -189,20 +239,32 @@ test('day drawer by type with old entries; edit from it locks the date and other
   const banner = page.getByTestId('editing-banner');
   assert.match(await banner.textContent(), new RegExp(`Editing entry from ${TODAY}`));
   const f = page.getByRole('form', { name: 'Production' });
-  assert.equal(await f.getByLabel(/^Atta/).inputValue(), '150');
+  assert.equal(await f.getByLabel('Atta 25 kg bags').inputValue(), '6');
+  assert.equal(await f.getByLabel('Hour', { exact: true }).inputValue(), '08:00');
   assert.equal(await f.getByLabel('Date').isDisabled(), true);
   assert.equal(await page.getByRole('tab', { name: /wheat bought/i }).isDisabled(), true);
-  await f.getByLabel(/^Atta/).fill('160');
+  await f.getByLabel('Atta 25 kg bags').fill('7');
   await f.getByRole('button', { name: 'Cancel' }).click();
   assert.equal(await banner.isHidden(), true);
-  assert.equal(await f.getByLabel(/^Atta/).inputValue(), '', 'an empty form again');
+  assert.equal(await f.getByLabel('Atta 25 kg bags').inputValue(), '', 'an empty form again');
   assert.equal(await page.getByRole('tab', { name: /wheat bought/i }).isDisabled(), false);
-  assert.match(await read(page, `${MONTH}.csv`), /,PRODUCTION,,4,200,.*,150,0,0,0,30,/);
+  const first = () => Csv.parseMonth(text0).find((r) => r.type === 'PRODUCTION_HOUR');
+  let text0 = await read(page, `${MONTH}.csv`);
+  assert.deepEqual([first().atta_kg, first().chokar_kg, first().bags_by_size], ['150', '30', 'chokar 30x1; atta 25x6']);
   // Nothing changed: no confirm, nothing written.
   await page.getByTestId('view-switch').getByRole('radio', { name: 'Production' }).click();
   await page.getByTestId('entries-grid').getByRole('button', { name: 'Edit entry' }).click();
   await f.getByRole('button', { name: 'Save changes' }).click();
   await toastIs(page, 'Nothing changed');
+  // A real change: the confirm lists it per bag size, and the kg follow.
+  await page.getByTestId('entries-grid').getByRole('button', { name: 'Edit entry' }).click();
+  await f.getByLabel('Atta 25 kg bags').fill('8');
+  await f.getByRole('button', { name: 'Save changes' }).click();
+  assert.match(await page.getByTestId('change-list').textContent(), /Atta 25 kg bags6\s*8/);
+  await page.getByRole('button', { name: 'Yes, save changes' }).click();
+  await toastIs(page, 'Changes saved');
+  text0 = await read(page, `${MONTH}.csv`);
+  assert.deepEqual([first().atta_kg, first().bags_by_size], ['200', 'chokar 30x1; atta 25x8']);
   assert.deepEqual(page.errors, []);
   await ctx.close();
 });
@@ -249,7 +311,7 @@ test('views and filters: each type view has only its columns; the dates narrow; 
   assert.equal(await page.getByLabel('Date from').inputValue(), '');
   await page.getByTestId('view-switch').getByRole('radio', { name: 'Production' }).click();
   const hp = await grid.locator('.ag-header').textContent();
-  assert.ok(hp.includes('Yield %') && !hp.includes('Supplier'), hp);
+  assert.ok(hp.includes('Recovery %') && !hp.includes('Supplier'), hp);
   await page.getByTestId('view-switch').getByRole('radio', { name: 'Empty bags' }).click();
   assert.ok((await grid.locator('.ag-header').textContent()).includes('Reason / note'));
   assert.deepEqual(page.errors, []);

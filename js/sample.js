@@ -3,7 +3,6 @@
 // tried without picking a folder on the PC. Everything (save, backups, log, undo, print) then works there.
 // The sample folder is never remembered as the data folder and never copied into a real one.
 export const SAMPLE_URL = 'samples/sample-folder.json';
-export const SAMPLE_ZIP = 'samples/mill-sample-data.zip';
 
 // Shown only on a page opened with ?sample=1.
 export const sampleWanted = (search) => new URLSearchParams(search).get('sample') === '1';

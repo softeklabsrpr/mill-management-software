@@ -173,6 +173,23 @@ export function createStore(dir, { now = () => new Date() } = {}) {
   }
   const remember = (step) => { undo = [...undo, step].slice(-UNDO_LIMIT); };
 
+  // Rewrite the month of `date`: fn(rows) gives the new rows, or null when there is nothing to change.
+  // One backup, one Undo step and the log lines for the whole change. Returns whether it changed.
+  async function rewrite(date, fn, action, label) {
+    if (!Calc.isValidDate(date)) throw new Error('Bad date: ' + date);
+    const ym = Calc.monthOf(date);
+    const next = fn(await readMonth(dir, ym));
+    if (!next) return false;
+    remember(await change(ym, Csv.toCsv(next), action, typeof label === 'function' ? label() : label));
+    return true;
+  }
+  // Remove the rows of `date` that match. label(first row removed) names the change. Returns true if any was found.
+  async function removeWhere(date, match, label) {
+    let gone;
+    await rewrite(date, (rows) => ((gone = rows.find(match)) ? rows.filter((r) => !match(r)) : null), 'delete', () => label(gone));
+    return !!gone;
+  }
+
   return {
     dir,
     async load() {
@@ -180,15 +197,13 @@ export function createStore(dir, { now = () => new Date() } = {}) {
     },
 
     // Validate and add one entry. Throws on bad input or a failed write. All months are read so the
-    // rules that need totals (empty bags in hand, wheat stock) see every saved row.
+    // rules that need totals (empty bags in hand, wheat stock, the hour already saved) see every saved row.
     add: (input) => serial(async () => {
       const { row, error } = Calc.buildEntry(input, await readAll(dir));
       if (error) throw new Error(error);
       row.id = crypto.randomUUID();
       row.created_at = now().toISOString();
-      const ym = Calc.monthOf(row.date);
-      const rows = await readMonth(dir, ym);
-      remember(await change(ym, Csv.toCsv([...rows, row]), 'add', `add ${Calc.typeLabel(row.type)} ${row.date}`));
+      await rewrite(row.date, (rows) => [...rows, row], 'add', `add ${Calc.typeLabel(row.type)} ${row.date}`);
       return row;
     }),
 
@@ -196,70 +211,52 @@ export function createStore(dir, { now = () => new Date() } = {}) {
     // stock and bags-in-hand counts; rewritten in place keeping id, created_at and date.
     // Returns the saved row, or null if not found.
     update: (date, id, input) => serial(async () => {
-      if (!Calc.isValidDate(date)) throw new Error('Bad date: ' + date);
       if (!input || input.date !== date) throw new Error('The date of a saved entry cannot be changed. Delete it and enter it again.');
-      const ym = Calc.monthOf(date);
-      const rows = await readMonth(dir, ym);
-      const i = rows.findIndex((r) => r.id === id);
-      if (i < 0) return null;
-      const old = rows[i];
-      if (!Calc.canEdit(old)) throw new Error('Old entries cannot be edited. Delete it and enter it again.');
-      const { row, error } = Calc.buildEntry(input, await readAll(dir), id);
-      if (error) throw new Error(error);
-      Object.assign(row, { id: old.id, created_at: old.created_at, date: old.date, updated_at: now().toISOString() });
-      const next = rows.slice();
-      next[i] = row;
-      remember(await change(ym, Csv.toCsv(next), 'edit', `edit ${Calc.typeLabel(row.type)} ${date}`));
-      return row;
+      const all = await readAll(dir);
+      let saved = null;
+      await rewrite(date, (rows) => {
+        const i = rows.findIndex((r) => r.id === id);
+        if (i < 0) return null;
+        const old = rows[i];
+        if (!Calc.canEdit(old)) throw new Error('This entry cannot be edited. Delete it and enter it again.');
+        const { row, error } = Calc.buildEntry(input, all, id);
+        if (error) throw new Error(error);
+        saved = Object.assign(row, { id: old.id, created_at: old.created_at, date: old.date, updated_at: now().toISOString() });
+        return rows.map((r, j) => (j === i ? row : r));
+      }, 'edit', `edit ${Calc.typeLabel(input.type)} ${date}`);
+      return saved;
     }),
 
     // Remove one entry. Returns true if it was found.
-    remove: (date, id) => serial(async () => {
-      if (!Calc.isValidDate(date)) throw new Error('Bad date: ' + date);
-      const ym = Calc.monthOf(date);
-      const rows = await readMonth(dir, ym);
-      const gone = rows.find((r) => r.id === id);
-      if (!gone) return false;
-      remember(await change(ym, Csv.toCsv(rows.filter((r) => r !== gone)), 'delete', `delete ${Calc.typeLabel(gone.type)} ${date}`));
-      return true;
-    }),
+    remove: (date, id) => serial(() => removeWhere(date, (r) => r.id === id, (r) => `delete ${Calc.typeLabel(r.type)} ${date}`)),
 
     // Save a gate pass (D-051): its item lines are rows of its month file, written in one change (one
     // backup, one Undo step, one log line per line). edit: { date, pass_no } of the saved pass it replaces;
     // its lines are rewritten in place, keeping their ids and created_at where a line is still there.
-    // Returns the saved rows.
+    // Returns the saved rows, or null when the pass being edited is gone.
     saveGatePass: (input, edit) => serial(async () => {
       if (edit && (!input || input.date !== edit.date)) throw new Error('The date of a saved gate pass cannot be changed. Delete it and enter it again.');
       const { rows: lines, error } = Calc.buildGatePass(input, await readAll(dir), edit && edit.pass_no);
       if (error) throw new Error(error);
-      const ym = Calc.monthOf(input.date);
-      const rows = await readMonth(dir, ym);
       const t = now().toISOString();
       const mine = (r) => edit && r.type === 'GATE_PASS' && r.date === edit.date && r.pass_no === String(edit.pass_no);
-      const old = rows.filter(mine);
-      if (edit && !old.length) return null;
-      lines.forEach((r, i) => {
-        const o = old[i];
-        Object.assign(r, o ? { id: o.id, created_at: o.created_at, updated_at: t } : { id: crypto.randomUUID(), created_at: edit ? old[0].created_at : t, updated_at: edit ? t : '' });
-      });
-      const at = edit ? rows.findIndex(mine) : rows.length;
-      const next = rows.filter((r) => !mine(r));
-      next.splice(edit ? at : next.length, 0, ...lines);
-      const what = `${edit ? 'edit' : 'add'} Gate pass ${lines[0].pass_no} ${input.date}`;
-      remember(await change(ym, Csv.toCsv(next), edit ? 'edit' : 'add', what));
-      return lines;
+      const done = await rewrite(input.date, (rows) => {
+        const old = rows.filter(mine);
+        if (edit && !old.length) return null;
+        lines.forEach((r, i) => {
+          const o = old[i];
+          Object.assign(r, o ? { id: o.id, created_at: o.created_at, updated_at: t } : { id: crypto.randomUUID(), created_at: edit ? old[0].created_at : t, updated_at: edit ? t : '' });
+        });
+        const at = edit ? rows.findIndex(mine) : rows.length;
+        const next = rows.filter((r) => !mine(r));
+        next.splice(at, 0, ...lines);
+        return next;
+      }, edit ? 'edit' : 'add', `${edit ? 'edit' : 'add'} Gate pass ${lines[0].pass_no} ${input.date}`);
+      return done ? lines : null;
     }),
 
     // Remove every line of one gate pass. Returns true if it was found.
-    removeGatePass: (date, passNo) => serial(async () => {
-      if (!Calc.isValidDate(date)) throw new Error('Bad date: ' + date);
-      const ym = Calc.monthOf(date);
-      const rows = await readMonth(dir, ym);
-      const mine = (r) => r.type === 'GATE_PASS' && r.date === date && r.pass_no === String(passNo);
-      if (!rows.some(mine)) return false;
-      remember(await change(ym, Csv.toCsv(rows.filter((r) => !mine(r))), 'delete', `delete Gate pass ${passNo} ${date}`));
-      return true;
-    }),
+    removeGatePass: (date, passNo) => serial(() => removeWhere(date, (r) => r.type === 'GATE_PASS' && r.date === date && r.pass_no === String(passNo), () => `delete Gate pass ${passNo} ${date}`)),
 
     // Put the month file back as it was before the last change. Returns what was undone, or null.
     undo: () => serial(async () => {

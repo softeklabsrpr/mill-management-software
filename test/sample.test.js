@@ -41,23 +41,30 @@ test('writeSample refuses a bad bundle or file name', async () => {
   await assert.rejects(writeSample(root, { name: 'x', files: { '../2026-12.csv': '' } }), /Bad file name/);
 });
 
-test('the sample folder is two months of rows that pass the app\'s own checks', async () => {
+test('the sample folder is two months of hourly rows that pass the app\'s own checks', async () => {
   const months = Object.keys(bundle.files).filter((p) => /^\d{4}-\d{2}\.csv$/.test(p)).sort();
   assert.deepEqual(months, ['2026-10.csv', '2026-11.csv', '2026-12.csv']);
   for (const m of months) assert.match(bundle.files[m], /^\uFEFFid,date,type,.*\r\n/);
   const rows = months.flatMap((m) => Csv.parseMonth(bundle.files[m]));
   const count = (t) => rows.filter((r) => r.type === t).length;
-  for (const t of ['WHEAT_IN', 'PRODUCTION', 'EMPTY_BAGS_SOLD', 'EMPTY_BAGS_DISCARDED', 'STOCK_ADJUST']) assert.ok(count(t) > 0, t);
+  for (const t of ['WHEAT_IN', 'PRODUCTION_HOUR', 'EMPTY_BAGS_SOLD', 'EMPTY_BAGS_DISCARDED', 'STOCK_ADJUST']) assert.ok(count(t) > 0, t);
   const passes = Calc.gatePasses(rows);
   assert.ok(passes.length >= 35, `${passes.length} gate passes`);
   assert.ok(passes.filter((p) => p.items.length > 1).length >= 30);
   assert.ok(passes.every((p) => Number(p.kanta_kg) > 0 && p.vehicle && p.driver));
-  assert.ok(rows.some((r) => Number(r.maida2_kg) > 0) && rows.some((r) => Number(r.chokar_fine_kg) > 0));
+  assert.equal(count('PRODUCTION'), 0, 'no v2 whole-day rows in the v3 sample');
+  for (const col of ['maida_kg', 'maida2_kg', 'suji_kg', 'suji2_kg', 'chokar_kg', 'chokar_fine_kg', 'atta_kg']) assert.ok(rows.some((r) => Number(r[col]) > 0), col);
+  assert.ok(rows.every((r) => !(Number(r.dalia_kg) > 0)), 'Dalia is not made any more');
+  // One row per date and hour; the kg columns are the bags times their sizes.
+  const hours = rows.filter((r) => r.type === 'PRODUCTION_HOUR');
+  assert.equal(new Set(hours.map((r) => r.date + r.hour)).size, hours.length);
+  for (const r of hours) assert.equal(Calc.productionTotals(r).productsKg, Object.values(Calc.bagTotals(Calc.parseBags(r.bags_by_size)).kg).reduce((a, b) => a + b, 0), r.id);
   // Every saved row is one the app itself would build.
   for (const r of rows.filter((x) => x.type !== 'GATE_PASS')) assert.equal(Calc.buildEntry(Calc.inputFromRow(r), rows, r.id).error, null, r.id);
   const stock = Calc.wheatStock(rows);
   assert.ok(stock.bags > 0 && Calc.bagsInHand(rows) >= 0);
   assert.ok(Object.values(Calc.productStock(rows)).every((kg) => kg >= 0));
+  for (const [p, sizes] of Object.entries(Calc.bagStock(rows))) for (const [size, n] of Object.entries(sizes)) assert.ok(n >= 0, `${p} ${size} kg: ${n} bags`);
   // The log and backups were made by the store.
   const dir = await writeSample(new FakeDir('opfs'), bundle);
   assert.ok((await readLog(dir)).length >= 5);

@@ -7,6 +7,7 @@ import Calc from './calc.js';
 import { $, h, icon } from './ui.js';
 import { dayLabel, fmt, rs } from './format.js';
 import { segmented } from './forms.js';
+import { bagTable } from './bags.js';
 
 const VIEWS = [
   { value: 'day', label: 'By day', icon: 'calendar' },
@@ -16,7 +17,7 @@ const VIEWS = [
   { value: 'GATE_PASS', label: 'Gate passes', icon: 'truck-delivery' },
 ];
 const BAG_TYPES = ['EMPTY_BAGS_SOLD', 'EMPTY_BAGS_DISCARDED'];
-const inView = (view, r) => (view === 'BAGS' ? BAG_TYPES.includes(r.type) : r.type === view);
+const inView = (view, r) => (view === 'BAGS' ? BAG_TYPES.includes(r.type) : view === 'PRODUCTION' ? Calc.PRODUCTION_TYPES.includes(r.type) : r.type === view);
 
 // Every number cell, in every view and the drawer: 0 or nothing shows as a light dash.
 const DASH = '–';
@@ -43,8 +44,10 @@ function actionBadge(row) {
 
 // Columns of one entry type: used by its table view and by its section in the day drawer.
 // kind: 'n' (count), 'kg', 'rs' (₹), 'pct' -> right-aligned numbers; 'text'; 'action' (badge).
-const PRODUCT_FIELDS = Calc.PRODUCTS.map((p, i) => ({ label: p + ' kg', kind: 'kg', get: (r) => n(r[Calc.PRODUCT_COLS[i]]) }));
-const ENTRY_COLS = {
+// products: the product labels to show (every current one, and Dalia only where there is old Dalia data).
+const productFields = (products) => products.map((p) => ({ label: p + ' kg', kind: 'kg', get: (r) => n(r[Calc.productByLabel(p).col]) }));
+const totals = (r) => (r.isTotal ? r.t : Calc.productionTotals(r));
+const entryCols = (products) => ({
   WHEAT_IN: [
     { label: 'Bags', kind: 'n', get: (r) => n(r.bags) },
     { label: 'Kg', kind: 'kg', get: (r) => n(r.weight_kg) },
@@ -53,13 +56,15 @@ const ENTRY_COLS = {
     { label: 'Supplier', kind: 'text', get: (r) => r.party },
     { label: 'Note', kind: 'text', get: (r) => r.note, flex: true },
   ],
+  // One line per hour (D-054); a v2 whole-day entry shows "Whole day".
   PRODUCTION: [
+    { label: 'Hour', kind: 'text', get: (r) => (r.isTotal ? '' : r.type === 'PRODUCTION' ? 'Whole day' : Calc.hourLabel(r.hour)), width: 140 },
     { label: 'Wheat bags', kind: 'n', get: (r) => n(r.bags) },
     { label: 'Wheat kg', kind: 'kg', get: (r) => n(r.weight_kg) },
-    ...PRODUCT_FIELDS,
-    { label: 'Total products kg', kind: 'kg', get: (r) => Calc.productionTotals(r).productsKg },
-    { label: 'Wastage kg', kind: 'kg', get: (r) => Calc.productionTotals(r).wastageKg },
-    { label: 'Yield %', kind: 'pct', get: (r) => Calc.productionTotals(r).yieldPct },
+    ...productFields(products),
+    { label: 'Total kg', kind: 'kg', get: (r) => totals(r).productsKg },
+    { label: 'Bags packed', kind: 'n', get: (r) => totals(r).bags },
+    { label: 'Recovery %', kind: 'pct', get: (r) => totals(r).recoveryPct },
     { label: 'Note', kind: 'text', get: (r) => r.note, flex: true },
   ],
   BAGS: [
@@ -84,10 +89,11 @@ const ENTRY_COLS = {
     { label: 'Note', kind: 'text', get: (r) => r.note, flex: true },
   ],
   STOCK_ADJUST: [
-    ...PRODUCT_FIELDS,
+    { label: 'Bags', kind: 'text', get: (r) => Calc.describeFields({ bags_by_size: r.bags_by_size }) || 'kg only (before v3)' },
+    ...productFields(products),
     { label: 'Note', kind: 'text', get: (r) => r.note, flex: true },
   ],
-};
+});
 // Old rows (drawer only): what they hold, so they can be checked before deleting.
 const OLD_COLS = [
   { label: 'Date', kind: 'text', get: (r) => r.date },
@@ -106,7 +112,8 @@ function totalOf(view, rows) {
       rate_per_kg: s.wheatIn.kg ? Calc.round2(s.wheatIn.amount / s.wheatIn.kg) : null };
   }
   if (view === 'PRODUCTION') {
-    const t = { isTotal: true, date: 'Total', type: view, bags: s.processed.bags, weight_kg: s.processed.kg };
+    const t = { isTotal: true, date: 'Total', type: view, bags: s.processed.bags, weight_kg: s.processed.kg,
+      t: { productsKg: s.produced.totalKg, bags: s.produced.bags, recoveryPct: s.recoveryPct } };
     Calc.PRODUCTS.forEach((p, i) => { t[Calc.PRODUCT_COLS[i]] = s.produced.byProduct[p]; });
     return t;
   }
@@ -140,18 +147,19 @@ function actionButtons(r, { onEdit, onDelete, onPrint }) {
 }
 
 // One small table in the day drawer.
-function entryTable(title, cols, rows, handlers, testId) {
+// total: a bold last line (a row shaped like an entry), or none.
+function entryTable(title, cols, rows, handlers, testId, total) {
+  const cell = (c, r) => {
+    const v = c.get(r);
+    if (c.kind === 'action') return h('td', {}, actionBadge(r));
+    if (c.kind === 'text') return h('td', { class: c.flex ? '' : 'text-nowrap' }, v || '');
+    return h('td', { class: 'text-end text-nowrap' + (isZero(v) ? ' text-secondary' : '') }, show(c.kind, v));
+  };
   const body = rows.length === 0 ? h('div', { class: 'card-body text-secondary' }, 'Nothing entered.') : h('div', { class: 'table-responsive' },
     h('table', { class: 'table table-sm table-vcenter card-table' },
       h('thead', {}, h('tr', {}, cols.map((c) => h('th', { class: c.kind === 'text' || c.kind === 'action' ? '' : 'text-end' }, c.label)), h('th', { class: 'w-1' }))),
-      h('tbody', {}, rows.map((r) => h('tr', {},
-        cols.map((c) => {
-          const v = c.get(r);
-          if (c.kind === 'action') return h('td', {}, actionBadge(r));
-          if (c.kind === 'text') return h('td', {}, v || '');
-          return h('td', { class: 'text-end' + (isZero(v) ? ' text-secondary' : '') }, show(c.kind, v));
-        }),
-        h('td', {}, actionButtons(r, handlers)))))));
+      h('tbody', {}, rows.map((r) => h('tr', {}, cols.map((c) => cell(c, r)), h('td', {}, actionButtons(r, handlers)))),
+        total && rows.length > 1 && h('tr', { class: 'fw-bold' }, cols.map((c, i) => (i === 0 ? h('td', {}, 'Total') : cell(c, total))), h('td')))));
   return h('div', { class: 'card mb-3', 'data-testid': testId }, h('div', { class: 'card-header' }, h('h3', { class: 'card-title' }, title)), body);
 }
 
@@ -185,6 +193,9 @@ export function createEntriesGrid(handlers, { defaultMonth } = {}) {
   to.addEventListener('change', update);
 
   const shown = () => rows.filter((r) => inRange(r.date, from.value, to.value));
+  // The products with columns: every current one, and Dalia only when these rows have Dalia (old entries).
+  const products = () => Calc.shownProducts((p) => rows.some((r) => Number(r[p.col])));
+  let cols = entryCols(Calc.shownProducts(() => false));
   const oldRows = () => Calc.sortNewestFirst(rows.filter((r) => !Calc.TYPES[r.type]));
 
   function data() {
@@ -204,7 +215,8 @@ export function createEntriesGrid(handlers, { defaultMonth } = {}) {
         dateCol,
         { headerName: 'Wheat bought', children: [sum('Bags', 'wheat_bags', 'n'), sum('Kg', 'wheat_kg', 'kg'), sum('Amount ₹', 'wheat_amount', 'rs')] },
         { headerName: 'Production', children: [sum('Wheat bags', 'prod_bags', 'n'), sum('Wheat kg', 'prod_kg', 'kg'),
-          ...Calc.PRODUCTS.map((p, i) => sum(p + ' kg', Calc.PRODUCT_COLS[i], 'kg')), sum('Total products kg', 'products_kg', 'kg'), sum('Wastage kg', 'wastage_kg', 'kg')] },
+          ...products().map((p) => sum(p + ' kg', Calc.productByLabel(p).col, 'kg')), sum('Total products kg', 'products_kg', 'kg'), sum('Bags packed', 'packed_bags', 'n'),
+          sum('Wastage kg', 'wastage_kg', 'kg'), sum('Recovery %', 'recovery_pct', 'pct'), sum('Hours', 'hours', 'n')] },
         { headerName: 'Empty bags', children: [sum('Sold', 'bags_sold', 'n'), sum('₹ from sales', 'bags_sold_amount', 'rs'), sum('Discarded', 'bags_discarded', 'n')] },
         { headerName: 'Gate passes', children: [sum('Passes', 'gp_passes', 'n'), sum('Bags', 'gp_bags', 'n'), sum('Kg', 'gp_kg', 'kg'), sum('Amount ₹', 'gp_amount', 'rs')] },
         { headerName: '', colId: 'view', width: 100, pinned: 'right', sortable: false, resizable: false,
@@ -212,15 +224,17 @@ export function createEntriesGrid(handlers, { defaultMonth } = {}) {
             h('button', { type: 'button', class: 'btn btn-sm', 'aria-label': `View ${p.data.date}`, onclick: (e) => { e.stopPropagation(); openDrawer(p.data.date); } }, icon('eye'), 'View'))) },
       ];
     }
-    const cols = [dateCol, ...ENTRY_COLS[view].map(gridCol)];
-    cols.push({ headerName: '', colId: 'actions', width: view === 'GATE_PASS' ? 130 : 96, pinned: 'right', sortable: false, resizable: false,
+    const out = [dateCol, ...cols[view].map(gridCol)];
+    out.push({ headerName: '', colId: 'actions', width: view === 'GATE_PASS' ? 130 : 96, pinned: 'right', sortable: false, resizable: false,
       cellRenderer: (p) => (p.data.isTotal ? null : actionButtons(p.data, handlers)) });
-    return cols;
+    return out;
   }
 
   // A new grid for each view (its columns differ), as v1 did.
   function build() {
     grid?.destroy();
+    shownKey = products().join();
+    cols = entryCols(products());
     const { createGrid, themeQuartz, ModuleRegistry, AllCommunityModule } = agGrid;
     if (ModuleRegistry && AllCommunityModule) ModuleRegistry.registerModules([AllCommunityModule]);
     const d = data();
@@ -254,8 +268,9 @@ export function createEntriesGrid(handlers, { defaultMonth } = {}) {
     clearBtn.disabled = !from.value && !to.value;
   }
 
+  let shownKey = '';
   function update() {
-    if (!grid) { build(); return; }
+    if (!grid || products().join() !== shownKey) { build(); return; }
     const d = data();
     grid.setGridOption('rowData', d.rowData);
     grid.setGridOption('pinnedBottomRowData', d.pinned);
@@ -274,14 +289,19 @@ export function createEntriesGrid(handlers, { defaultMonth } = {}) {
     const edit = handlers.onEdit && ((r) => { drawer().hide(); handlers.onEdit(r); });
     const hs = { onEdit: edit, onDelete: handlers.onDelete, onPrint: handlers.onPrint };
     const oldShown = open === 'old' ? oldRows() : dayRows.filter((r) => !Calc.TYPES[r.type]);
+    const prodRows = dayRows.filter((r) => inView('PRODUCTION', r));
+    const day = Calc.summarize(prodRows);
     $('dayDrawerTitle').textContent = open === 'old' ? 'Old entries (not in the table or totals)' : dayLabel(open);
     $('dayDrawerBody').replaceChildren(
       ...(open !== 'old' ? [
-        entryTable('Wheat bought', ENTRY_COLS.WHEAT_IN, dayRows.filter((r) => r.type === 'WHEAT_IN'), hs, 'day-wheat'),
-        entryTable('Production', ENTRY_COLS.PRODUCTION, dayRows.filter((r) => r.type === 'PRODUCTION'), hs, 'day-production'),
-        entryTable('Empty bags', ENTRY_COLS.BAGS, dayRows.filter((r) => BAG_TYPES.includes(r.type)), hs, 'day-bags'),
-        entryTable('Gate passes', ENTRY_COLS.GATE_PASS, dayRows.filter((r) => r.type === 'GATE_PASS'), hs, 'day-gate-passes'),
-        ...(dayRows.some((r) => r.type === 'STOCK_ADJUST') ? [entryTable('Product stock corrections', ENTRY_COLS.STOCK_ADJUST, dayRows.filter((r) => r.type === 'STOCK_ADJUST'), hs, 'day-stock')] : []),
+        entryTable('Wheat bought', cols.WHEAT_IN, dayRows.filter((r) => r.type === 'WHEAT_IN'), hs, 'day-wheat'),
+        // The day's hours in shift order, with the day's total (the hourly sheet's day row) and its bags by size.
+        entryTable('Production by hour', cols.PRODUCTION, prodRows.slice().reverse(), hs, 'day-production', totalOf('PRODUCTION', prodRows)),
+        ...(Object.keys(day.produced.bySize).length ? [h('div', { class: 'card mb-3', 'data-testid': 'day-bag-sizes' }, h('div', { class: 'card-header' }, h('h3', { class: 'card-title' }, 'Bags packed by size')),
+          bagTable(Calc.shownProducts((p) => day.produced.byProduct[p.label] !== 0), day.produced.byProduct, day.produced.bySize, 'day-sizes'))] : []),
+        entryTable('Empty bags', cols.BAGS, dayRows.filter((r) => BAG_TYPES.includes(r.type)), hs, 'day-bags'),
+        entryTable('Gate passes', cols.GATE_PASS, dayRows.filter((r) => r.type === 'GATE_PASS'), hs, 'day-gate-passes'),
+        ...(dayRows.some((r) => r.type === 'STOCK_ADJUST') ? [entryTable('Product stock corrections', cols.STOCK_ADJUST, dayRows.filter((r) => r.type === 'STOCK_ADJUST'), hs, 'day-stock')] : []),
       ] : []),
       ...(open === 'old' || oldShown.length ? [entryTable('Old entries', OLD_COLS, oldShown, { onDelete: handlers.onDelete }, 'day-old')] : []));
   }
